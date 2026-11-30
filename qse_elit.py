@@ -18,6 +18,16 @@ UJI = "PF 2.77 / 2.04 / 2.41 (uji, 12 bulan, 6 bulan), drawdown 18-29% (dulu 34-
 LOT_ELIT = float(os.environ.get("QSE_LOT_ELIT", "2.0"))
 LOT_LAPIS2 = float(os.environ.get("QSE_LOT_LAPIS2", "1.0"))
 LOT_LAPIS3 = float(os.environ.get("QSE_LOT_LAPIS3", "0.5"))
+# QC 159 👑 LEGEND (riset/upgrade/run_v293_legend.py 32.567 kombinasi, run_v294_legend_saldo.py): kartu LAPIS dengan skor 90+, LONG,
+# searah vonis pasar <= 24 jam. PF 15.5 / 5.5 / 5.6 / 5.9 (latih, uji, 12 bulan, 6 bulan), LAPIS lain 4.9 / 2.2 / 1.5 / 1.6.
+# Saldo MEDIUM dari 150 (uji, 12 bulan, 6 bulan): 914 / 325 / 232 jadi 2191 / 553 / 370 dengan LEGEND 6%, DD 24% jadi 28%.
+LOT_LEGEND = float(os.environ.get("QSE_LOT_LEGEND", "6.0"))
+UJI_LEGEND = "PF 5.5 / 5.6 / 5.9 (uji, 12 bulan, 6 bulan)"
+# QC 160 🏎 IMORTAL LAMBO (run_v295_imortal.py 1.332 kandidat, run_v296_imortal_saldo.py): kartu LAPIS 1 ELIT (skor 80+, searah vonis baru)
+# yang koinnya sudah bergerak >= 5% searah dalam 72 jam. PF per tahun 2022-2026: 5.4 / 8.4 / 20.0 / 8.6 / 4.2, sekitar 130 sinyal per tahun.
+# Dipakai sendiri dengan risiko 4%: 12 bulan +10.6%/bln, DD 22%, bulan terburuk -9.7% (semua LAPIS MEDIUM+LEGEND: +11.5%, DD 28%, -20%).
+LOT_IMORTAL = float(os.environ.get("QSE_LOT_IMORTAL", "3.0"))
+UJI_IMORTAL = "PF per tahun 2022-2026: 5.4 / 8.4 / 20.0 / 8.6 / 4.2"
 
 
 def aktif():
@@ -48,6 +58,57 @@ def konf8(sym, arah):
     except Exception as _ex:
         __import__("config").diam("qse_elit.py:jejak8", _ex)
     return n
+
+
+def legend(t, now=None):
+    """QC 159: True kalau kartu LAPIS ini juga LEGEND (skor 90+, LONG, bukan koin liar, searah vonis LONG yang berumur <= 24 jam)."""
+    if os.environ.get("QSE_LEGEND", "1") == "0":
+        return False
+    sym, arah = _sym_arah(t)
+    s = re.search(r"SKOR SINYAL (\d+)/100", t or "")
+    if arah != "LONG" or not s or int(s.group(1)) < 90 or "KOIN LIAR" in (t or ""):
+        return False
+    try:
+        import qse_liar as LI
+        if sym and LI.liar(sym)[0]:
+            return False
+        import time as _t
+        import qse_vonis as QV
+        d = QV._baca(); now = now or _t.time(); t0 = float(d.get("calon_t") or 0)
+        return d.get("calon") == "LONG" and t0 > 0 and now - float(d.get("t", 0)) <= 3600 and (now - t0) / 3600 <= 24
+    except Exception as _ex:
+        __import__("config").diam("qse_elit.py:legend", _ex)
+        return False
+
+
+def gerak72(sym, arah):
+    """QC 160: gerak harga 72 jam (18 candle 4J tutup) searah sinyal dalam persen, sama dengan ciri riset. None kalau gagal."""
+    try:
+        import time as _t
+        import qse_skor as SKR
+        v = SKR.M72_TERAKHIR.get((sym, arah))
+        if v and _t.time() - v[0] <= 8 * 3600 and v[1] == v[1]:
+            return float(v[1])
+        import qse_strat as ST
+        df = ST._k4(sym, 40)
+        c = [float(x) for x in df["close"].values[:-1]]
+        if len(c) < 20:
+            return None
+        return (c[-1] / c[-19] - 1) * 100 * (1 if arah == "LONG" else -1)
+    except Exception as _ex:
+        __import__("config").diam("qse_elit.py:gerak72", _ex)
+        return None
+
+
+def imortal(t, now=None):
+    """QC 160: True kalau kartu LAPIS 1 ELIT ini juga IMORTAL LAMBO (koin sudah bergerak >= 5% searah dalam 72 jam)."""
+    if os.environ.get("QSE_IMORTAL", "1") == "0":
+        return False
+    sym, arah = _sym_arah(t)
+    if not sym or lapis(t, now)[0] != 1:
+        return False
+    g = gerak72(sym, arah)
+    return g is not None and g >= 5.0
 
 
 def lapis(t, now=None):
@@ -132,9 +193,18 @@ def olah(teks, rujukan=None, now=None):
     """Tandai kartu sinyal dengan LAPIS di baris paling atas dan satu keputusan:
     💎 LAPIS 1 ELIT (lot 2x, x1.25 koin andalan, x1.5 pasangan wangi), 🔷 LAPIS 2 (lot 1x), ⚪ PANTAU SAJA (tanpa lot, jangan dibuka).
     rujukan = kartu lengkap untuk menilai. Bukan kartu sinyal, mode mati, atau sudah diproses: teks dikembalikan apa adanya."""
-    if not aktif() or not kartu_sinyal(teks) or "SINYAL ELIT</b>" in teks or "LAPIS 2</b>" in teks or "LAPIS 3</b>" in teks or "PANTAU SAJA</b> (" in teks:
+    if not aktif() or not kartu_sinyal(teks) or "SINYAL PALING STABIL</b>" in teks or "SINYAL TERKUAT</b>" in teks or "SINYAL ELIT</b>" in teks or "LAPIS 2</b>" in teks or "LAPIS 3</b>" in teks or "PANTAU SAJA</b> (" in teks:
         return teks
     lp, alasan = lapis((rujukan or "") + "\n" + teks, now)
+    imo = lp == 1 and imortal((rujukan or "") + "\n" + teks, now)
+    if lp in (1, 3) and legend((rujukan or "") + "\n" + teks, now):          # QC 159
+        badan = _rapikan(teks, 1, f"✅ AMBIL, 👑 LEGEND lot {LOT_LEGEND:g}x")
+        return (f"👑 <b>LEGEND · SINYAL TERKUAT</b> · AMBIL lot {LOT_LEGEND:g}x\nSkor 90+, LONG, searah vonis pasar <= 24 jam, bukan koin liar. "
+                f"Uji {UJI_LEGEND}." + (" Juga 🏎 IMORTAL LAMBO." if imo else "") + "\n" + _ganti_lot(badan, _lot(teks, LOT_LEGEND)))
+    if imo:          # QC 160
+        badan = _rapikan(teks, 1, f"✅ AMBIL, 🏎 IMORTAL LAMBO lot {LOT_IMORTAL:g}x")
+        return (f"🏎 <b>IMORTAL LAMBO · SINYAL PALING STABIL</b> · AMBIL lot {LOT_IMORTAL:g}x\nSkor 80+, searah vonis baru, koin sudah bergerak "
+                f"5%+ searah dalam 72 jam. {UJI_IMORTAL}.\n" + _ganti_lot(badan, _lot(teks, LOT_IMORTAL)))
     if lp == 1:
         kl = LOT_ELIT; sym_ = None; andal_ = False
         wangi_ = "PASANGAN WANGI" in (rujukan or "") + teks
@@ -216,6 +286,10 @@ def lapis_sinyal(sym, arah, k=None, it=None, skor=None, now=None):
 
 def label_pendek(lp, al=""):
     """QC 157: satu label LAPIS yang sama di semua tempat (kartu, daftar, gurita, /elit)."""
+    if lp == 5:
+        return f"👑 LEGEND · AMBIL lot {LOT_LEGEND:g}x"
+    if lp == 4:
+        return f"🏎 IMORTAL LAMBO · AMBIL lot {LOT_IMORTAL:g}x"
     if lp == 1:
         return f"💎 LAPIS 1 ELIT · AMBIL lot {LOT_ELIT:g}x"
     if lp == 2:
@@ -231,6 +305,10 @@ def rank(teks):
         b = b.strip()
         if b.startswith("⚪ <b>PANTAU SAJA"):
             return 0
+        if b.startswith("👑 <b>LEGEND") or b.startswith("👑 LEGEND"):
+            return 5
+        if b.startswith("🏎 <b>IMORTAL") or b.startswith("🏎 IMORTAL"):
+            return 4
         if b.startswith("💎 <b>LAPIS 1") or b.startswith("💎 LAPIS 1"):
             return 3
         if b.startswith("🔷 <b>LAPIS 2") or b.startswith("🔷 LAPIS 2"):
@@ -242,7 +320,7 @@ def rank(teks):
 
 def tandai(teks, sym, arah, k=None, it=None, now=None):
     """QC 157: tiap kartu sinyal (daftar prioritas, sinyal valid, arah harian) wajib memperlihatkan LAPIS di baris atas."""
-    if not aktif() or not teks or "SINYAL ELIT</b>" in teks or "LAPIS 2</b>" in teks or "LAPIS 3</b>" in teks or "PANTAU SAJA</b> (" in teks:
+    if not aktif() or not teks or "SINYAL PALING STABIL</b>" in teks or "SINYAL TERKUAT</b>" in teks or "SINYAL ELIT</b>" in teks or "LAPIS 2</b>" in teks or "LAPIS 3</b>" in teks or "PANTAU SAJA</b> (" in teks:
         return teks
     m = re.search(r"SKOR SINYAL (\d+)/100", teks)
     lp, al, sk = lapis_sinyal(sym, arah, k, it, int(m.group(1)) if m else None, now)
@@ -251,6 +329,8 @@ def tandai(teks, sym, arah, k=None, it=None, now=None):
     ruj = f"<b>{sym} {arah}</b>\nSKOR SINYAL {sk}/100"
     if kartu_sinyal(teks):
         return olah(teks, rujukan=ruj, now=now)
+    if lp in (1, 3) and legend(ruj, now):
+        return f"👑 <b>LEGEND · SINYAL TERKUAT</b> · AMBIL lot {LOT_LEGEND:g}x · skor {sk}\n" + teks
     kep = {1: f"💎 <b>LAPIS 1 · SINYAL ELIT</b> · AMBIL lot {LOT_ELIT:g}x", 2: f"🔷 <b>LAPIS 2</b> · AMBIL lot {LOT_LAPIS2:g}x",
            3: f"🟢 <b>LAPIS 3</b> · AMBIL lot {LOT_LAPIS3:g}x"}.get(lp, f"⚪ <b>PANTAU SAJA</b> ({al}) · JANGAN DIBUKA")
     return f"{kep} · skor {sk}\n" + teks
@@ -258,4 +338,4 @@ def tandai(teks, sym, arah, k=None, it=None, now=None):
 
 def judul_gambar(teks):
     """QC 157: label LAPIS untuk caption gambar, supaya gambar sinyal juga jelas ELIT atau bukan."""
-    return {3: "💎 LAPIS 1 ELIT", 2: "🔷 LAPIS 2", 1: "🟢 LAPIS 3"}.get(rank(teks), "")
+    return {5: "👑 LEGEND", 4: "🏎 IMORTAL LAMBO", 3: "💎 LAPIS 1 ELIT", 2: "🔷 LAPIS 2", 1: "🟢 LAPIS 3"}.get(rank(teks), "")

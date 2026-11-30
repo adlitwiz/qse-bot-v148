@@ -1,7 +1,11 @@
 """QSE v150 QC 135 - CEKLIS BELI BTC SPOT (DCA Senin dan beli kedua saat koreksi).
 Pesan jadwal beli dikirim dengan tombol ✅ per orang dan ✅ semua, lalu disematkan supaya tidak tenggelam. Tiap tombol mengubah pesan
 (daftar siapa yang sudah beli). Kalau semua anggota sudah ceklis, pin dilepas. Belum semua sampai 20:00 WIB: pengingat sekali.
-Aturan waktu beli tidak berubah (uji 2018-2026: beli rutin mingguan, beli tambahan saat koreksi hasilnya sama dengan hari tetap)."""
+Aturan waktu beli tidak berubah (uji 2018-2026: beli rutin mingguan, beli tambahan saat koreksi hasilnya sama dengan hari tetap).
+QC 163 (permintaan user 1 Des 2026): pengingat lama tidak bisa diceklis (tombol hanya di pesan pagi yang tertutup pin sinyal) dan hanya sekali.
+Sekarang: Senin WAJIB, kartu ceklis dikirim ulang dan disematkan ulang TIAP JAM 09:00-22:00 WIB sampai semua anggota ceklis.
+Harga beli tiap orang dicatat saat menekan ✅. Beli tambahan (maks 2 per minggu, maks 1 per hari): BTC 2% atau lebih di bawah harga
+beli terakhir seseorang, atau koreksi 5% dari puncak 7 hari. Senin + koreksi = 🌟 GOLDEN MOMENT."""
 import json
 import os
 import time
@@ -58,10 +62,10 @@ def _isi(p):
     return p["teks"] + baris
 
 
-def kirim(teks, kunci, jenis="dca"):
+def kirim(teks, kunci, jenis="dca", wajib=False):
     """Kirim pesan dengan tombol ceklis, sematkan. jenis dca (beli BTC) atau tidur (QC 152 siap tidur). Return id pesan atau None."""
     d = _baca()
-    p = dict(teks=teks, sudah={}, t=time.time(), ingat=False, jenis=jenis)
+    p = dict(teks=teks, sudah={}, t=time.time(), ingat=False, jenis=jenis, wajib=wajib)
     ids = TG.send([_isi(p)], markup=tombol(kunci, jenis)) or []
     p["mid"] = ids[0] if ids else None
     if p["mid"]:
@@ -88,6 +92,22 @@ def _segarkan(p, kunci):
         print("[WARN] dca edit", ex)
 
 
+def _harga_btc():
+    try:
+        import bybit_fetch as B
+        return float(B.harga("BTCUSDT") or 0)
+    except Exception as ex:
+        __import__("config").diam("qse_dca.py:harga", ex)
+        return 0.0
+
+
+def _catat_beli(d, uid, nama):
+    """QC 163: harga BTC saat seseorang menekan ✅ = harga beli terakhirnya."""
+    px = _harga_btc()
+    if px > 0:
+        d.setdefault("beli", {})[str(uid)] = dict(px=px, t=time.time(), nama=nama)
+
+
 def dari_update(cq, uid, nama):
     """Dipanggil listener untuk tombol. Return True kalau tombol milik ceklis DCA."""
     data = (cq or {}).get("data") or ""
@@ -107,9 +127,13 @@ def dari_update(cq, uid, nama):
     if jenis == "all":
         for u, nm in anggota():
             p["sudah"][u] = nm
+            if p.get("jenis", "dca") == "dca":
+                _catat_beli(d, u, nm)
         p["sudah"].setdefault(str(uid), nama or "anggota")
     else:
         p["sudah"][str(uid)] = nama or "anggota"
+        if p.get("jenis", "dca") == "dca":
+            _catat_beli(d, uid, nama or "anggota")
     d["pesan"][kunci] = p
     _tulis(d)
     _segarkan(p, kunci)
@@ -133,7 +157,96 @@ def ingat_tidur(now=None):
     return out
 
 
+def kirim_ulang(kunci, p, awalan):
+    """QC 163: kirim ulang kartu ceklis (dengan tombol) ke bawah obrolan dan sematkan ulang. Pesan lama dilepas dari sematan."""
+    lama = p.get("mid")
+    ids = TG.send([awalan + "\n\n" + _isi(p)], markup=tombol(kunci, p.get("jenis", "dca"))) or []
+    if not ids:
+        return False
+    p["mid"] = ids[0]
+    try:
+        TG.pin(p["mid"])
+        if lama:
+            TG.unpin(lama)
+    except Exception as ex:
+        __import__("config").diam("qse_dca.py:pin_ulang", ex)
+    return True
+
+
+def _wib(now):
+    return time.gmtime(now + 7 * 3600)
+
+
+def jaga(now=None):
+    """QC 163, dipanggil tiap putaran listener: (1) Senin wajib dikirim ulang tiap jam 09-22 WIB sampai semua ceklis,
+    (2) beli tambahan saat BTC 2% di bawah harga beli terakhir seseorang atau koreksi 5% dari puncak 7 hari. Return jumlah pesan."""
+    now = now or time.time()
+    w = _wib(now); d = _baca(); n = 0
+    hari_ = time.strftime("%Y-%m-%d", w)
+    for kunci, p in list(d["pesan"].items()):
+        if p.get("jenis", "dca") != "dca" or time.strftime("%Y-%m-%d", _wib(p.get("t", 0))) != hari_:
+            continue
+        belum = [nm for u, nm in anggota() if u not in p.get("sudah", {})]
+        if not belum or not (9 <= w.tm_hour <= 22) or now - float(p.get("ulang_t", p.get("t", 0))) < 3600:
+            continue
+        if not p.get("wajib") and w.tm_hour != 20:
+            continue          # beli tambahan: diingatkan sekali jam 20
+        p["ulang_t"] = now
+        if kirim_ulang(kunci, p, (f"🔔 <b>WAJIB BELI BTC HARI INI</b> (Senin): {', '.join(belum)} belum ceklis. Diingatkan tiap jam sampai ceklis."
+                                  if p.get("wajib") else f"🪙 <b>PENGINGAT BELI BTC</b>: {', '.join(belum)} belum ceklis.")):
+            n += 1
+    if n:
+        _tulis(d)
+    n += _tambahan(now)
+    return n
+
+
+def _tambahan(now):
+    if os.environ.get("QSE_DCA_TAMBAH", "1") == "0":
+        return 0
+    w = _wib(now); d = _baca()
+    if w.tm_wday == 0 or not (9 <= w.tm_hour <= 21) or now - float(d.get("cek_t", 0)) < 3600:
+        return 0
+    d["cek_t"] = now
+    minggu = time.strftime("%G-%V", w)
+    tb = d.setdefault("tambah", {})
+    if tb.get("minggu") != minggu:
+        tb.clear(); tb.update(minggu=minggu, n=0, hari="")
+    if tb["n"] >= 2 or tb["hari"] == time.strftime("%Y-%m-%d", w):
+        _tulis(d)
+        return 0
+    px = _harga_btc()
+    if px <= 0:
+        _tulis(d)
+        return 0
+    bawah = [(v.get("nama") or u, v["px"]) for u, v in d.get("beli", {}).items() if v.get("px") and px <= v["px"] * 0.98]
+    koreksi = 0.0
+    try:
+        import bybit_fetch as B
+        Dd = B._raw("BTCUSDT", "D", 10)
+        c7 = Dd["close"].values.astype(float)[-7:]
+        koreksi = (px / max(c7.max(), px) - 1) * 100
+    except Exception as ex:
+        __import__("config").diam("qse_dca.py:koreksi", ex)
+    if not bawah and koreksi > -5:
+        _tulis(d)
+        return 0
+    tb["n"] += 1; tb["hari"] = time.strftime("%Y-%m-%d", w)
+    _tulis(d)
+    teks = (f"🪙 <b>QSE v150 | BELI BTC TAMBAHAN</b> (ke-{tb['n']} dari maks 2 minggu ini)\nHarga BTC sekarang {px:,.0f} USDT"
+            + (f", koreksi {koreksi:.1f}% dari puncak 7 hari" if koreksi <= -5 else "") + ".\n"
+            + "".join(f"• {nm}: harga beli terakhir {b:,.0f}, sekarang {(px / b - 1) * 100:+.1f}%\n" for nm, b in bawah)
+            + "Kalau ada dana tambahan, beli sekarang dengan jumlah biasa, lalu tekan ✅. Jadwal wajib tetap Senin.")
+    kirim(teks, f"dcat{int(now)}")
+    return 1
+
+
 def ingat(now=None):
+    """QC 163: diganti jaga() (kirim ulang dengan tombol). Tetap ada supaya pemanggil lama aman. Return list kosong."""
+    return []
+
+
+def ingat_lama(now=None):
     """20:00 WIB: pesan beli hari ini yang belum diceklis semua anggota diingatkan sekali. Return list teks."""
     now = now or time.time()
     if not (13 * 3600 <= now % 86400 <= 14 * 3600):          # 20:00-21:00 WIB

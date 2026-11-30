@@ -11,7 +11,7 @@ import requests
 from config import STATE_DIR
 
 PATH = os.path.join(STATE_DIR, "menu.json")
-VERSI = 13                 # QC 133 menu selalu tampil di laptop. naikkan kalau tata letak berubah, keyboard dikirim ulang sekali otomatis
+VERSI = 14                 # QC 133 menu selalu tampil di laptop. naikkan kalau tata letak berubah, keyboard dikirim ulang sekali otomatis
 
 UTAMA = [["📊 Status", "📝 Entry", "📡 Sinyal 4J"],          # QC 107: yang dipakai tiap hari tampil di depan, sekali tekan
          ["🎯 Kelola Posisi", "🧭 Arah Pasar", "₿ Cek BTC"],
@@ -19,13 +19,13 @@ UTAMA = [["📊 Status", "📝 Entry", "📡 Sinyal 4J"],          # QC 107: yan
          ["🧭 Himbauan BTC", "🔬 Otopsi Rugi", "💼 Modal"],
          ["🌐 Spot dan CFD", "📈 Laporan", "📰 Berita"],
          ["🪰 Lalat Abdul", "😴 Mode Tidur", "📚 Menu Lain"],
-         ["🤖 Auto Entry"]]          # QC 158b: baris sendiri supaya tiap baris tetap maks 3 tombol
+         ["🤖 Auto Entry", "💎 Sinyal Elit"]]          # QC 158b: baris sendiri supaya tiap baris tetap maks 3 tombol
 # label -> perintah. None = buka sub menu inline. Alarm dan Info tidak lagi di menu bawah (ada di Menu Lain), labelnya tetap dikenali.
 LABEL = {"📊 Status": "/status", "📡 Sinyal 4J": "/sinyal4j", "₿ Cek BTC": "/cek BTC", "💼 Modal": None, "📝 Entry": None,
          "🎯 Kelola Posisi": None, "🔔 Alarm": None, "🧩 Jalur Sinyal": None, "🔎 Cek Koin": None,
          "📰 Berita": "/berita", "📈 Laporan": None, "🪰 Lalat Abdul": "/lalat", "🐙 Otak Gurita": "/gurita", "😴 Mode Tidur": "/tidur", "❓ Info": "/bantuan",
          "🌐 Spot dan CFD": None, "📚 Menu Lain": None,
-         "🧭 Arah Pasar": "/pasar", "🤖 Auto Entry": "/auto", "🧭 Himbauan BTC": "/himbauan", "🔬 Otopsi Rugi": "/otopsi"}
+         "🧭 Arah Pasar": "/pasar", "🤖 Auto Entry": "/auto", "💎 Sinyal Elit": "/elit", "🧭 Himbauan BTC": "/himbauan", "🔬 Otopsi Rugi": "/otopsi"}
 # label lama v150 awal, tetap dikenali kalau keyboard lama masih tampil
 LAMA = {"🧠 Otak Lalat": "🪰 Lalat Abdul", "🪰 Otak Lalat": "🪰 Lalat Abdul", "Cek BTC": "₿ Cek BTC", "📚 Semua Fitur": "📚 Menu Lain"}
 
@@ -59,6 +59,10 @@ SUB = {
         [("🔔 Alarm", "m:🔔 Alarm"), ("🛡️ SL sudah di entry", "t:/slok")],
         [("🗑️ Hapus catatan salah", "t:/hapus"), ("🔀 Pindah posisi ke orang lain", "t:/pindah")],
         [("⚡ Uji momentum", "c:/ujimomentum"), ("❤️ Nyawa / proteksi", "c:/nyawa")],
+        [("🧠 Jalur ICT", "c:/ict"), ("🐹 Koin Liar", "c:/liar")],
+        [("🩺 Kesehatan Kode", "c:/diam")],
+        [("🤔 Tanya Otak Umum", "t:/pikir"), ("🖼 Tes Gambar Chart", "c:/tesgambar")],
+        [("🪣 Serok (tambah entry)", "t:/serok"), ("📊 Sinyal 1 Jam", "c:/sinyal1j")],
         [("🤖 Menu untuk laptop", "c:/menu"), ("❓ Info lengkap", "c:/bantuan")]]),
     "📈 Laporan": ("📈 <b>LAPORAN</b>", [
         [("📅 Mingguan", "c:/mingguan"), ("📚 Evaluasi trade", "c:/evaluasi")],
@@ -68,6 +72,8 @@ SUB = {
 
 TANYA = {
     "/entry": "Tempel blok sinyal dari kartu robot (Entry, SL, TP1, TP2), lalu kirim.",
+    "/pikir": "ketik pertanyaanmu tentang pasar atau posisi, contoh: BTC lanjut turun?",
+    "/serok": "ketik koin dan USDT tambahan, contoh: SOL 50",
     "/auto modal": "ketik batas modal bot dalam USDT, contoh: 40. Ketik SALDO supaya modal ikut seluruh saldo Bybit.",
     "/entry LONG MARKET": "Ketik nama koin, contoh: SOL",
     "/entry SHORT MARKET": "Ketik nama koin, contoh: SOL",
@@ -174,11 +180,23 @@ def kirim_menu(teks="🤖 <b>QSE v150 | MENU</b>\nMenu bawah dipasang lagi. Lipa
 # tampil di semua perangkat: (1) pesan MENU bertombol (inline) yang isinya sama dengan menu bawah, (2) tombol "/" atau "Menu" bawaan
 # Telegram di samping kolom ketik, berisi daftar perintah utama (setMyCommands). Menu bawah di HP tidak berubah.
 VERSI_INLINE = 2
-PERINTAH_TELEGRAM = [("menu", "Buka menu tombol (HP dan laptop)"), ("status", "Posisi dan order kamu"), ("sinyal4j", "Pindai sinyal 4 jam sekarang"), ("elit", "Sinyal terkuat LAPIS 1-3 yang masih valid"), ("auto", "Entry otomatis Bybit: status dan pengaturan"),
-                     ("pasar", "Vonis arah semua altcoin detik ini"), ("cek", "Cek koin, contoh: /cek BTC"), ("berita", "Berita dan jadwal rilis"),
-                     ("laporan4j", "Laporan sinyal 4 jam"), ("gurita", "Otak Gurita"), ("lalat", "Lalat Abdul"), ("cfd", "Jalur CFD harian"),
-                     ("kebelet", "Kebelet Spot"), ("himbauan", "Himbauan BTC rawan dump atau pump"), ("otopsi", "Evaluasi rugi dan prompt Fable"),
-                     ("bantuan", "Daftar semua perintah")]
+PERINTAH_TELEGRAM = [          # QC 161: semua fitur utama ada di sini dan di tombol menu, alias tidak diulang
+    ("menu", "Buka menu tombol"), ("status", "Posisi, slot, dan hasil kamu"), ("auto", "Entry otomatis Bybit: nyala, profil risiko, live"),
+    ("elit", "Sinyal terkuat yang masih valid: LEGEND, IMORTAL, LAPIS 1-3"), ("sinyal4j", "Pindai sinyal 4 jam sekarang"),
+    ("sinyal1j", "Pindai sinyal 1 jam"), ("pasar", "Vonis arah semua altcoin detik ini"), ("cek", "Cek koin, contoh: /cek BTC"),
+    ("entry", "Catat posisi, tempel blok sinyal"), ("modal", "Modal, leverage, dan saran entry USDT"), ("tp", "Ambil untung sebagian, contoh: /tp SOL 25%"),
+    ("sl", "Tutup sebagian di SL, contoh: /sl SOL 50%"), ("tutup", "Tutup posisi, contoh: /tutup SOL"), ("ubah", "Ubah SL, TP, atau entry catatan"),
+    ("tambah", "Tambah posisi jalan dalam USDT"), ("alert", "Alarm harga sentuh"), ("tunggu", "Alarm candle tutup"),
+    ("berita", "Berita terbaru dan yang viral"), ("himbauan", "Himbauan BTC rawan dump atau pump"), ("otopsi", "Evaluasi rugi dan prompt Fable"),
+    ("gurita", "Otak Gurita"), ("lalat", "Lalat Abdul"), ("tidur", "Mode tidur, posisi dijaga otomatis"), ("laporan4j", "Laporan sinyal 4 jam"),
+    ("mingguan", "Laporan mingguan"), ("evaluasi", "Evaluasi trade kamu"), ("uji", "Uji mundur"), ("jalur", "Rekap tiap jalur sinyal"),
+    ("strategi", "Jalur EMA, RSI, McGinley, SnR, MSB, SMC"), ("ichimoku", "Jalur Ichimoku"), ("ob", "Jalur Order Block"), ("ict", "Jalur ICT"),
+    ("pelengkap", "Pelengkap sektor"), ("jagoan", "Daftar koin jagoan"), ("altseason", "Altseason"), ("liar", "Daftar koin liar"),
+    ("rencana", "Rencana Sniper S/R"), ("kebelet", "Kebelet Spot"), ("cfd", "CFD harian emas, perak, indeks"), ("arah", "Arah dan pola satu koin"),
+    ("pikir", "Tanya otak umum"), ("nyawa", "Nyawa dan proteksi"), ("ujimomentum", "Uji momentum"), ("lab", "Papan lab"),
+    ("mode", "Mode sinyal"), ("pindah", "Pindah posisi ke orang lain"), ("hapus", "Hapus catatan salah"), ("milikku", "Catatan milikku"),
+    ("diam", "Kesehatan kode"), ("tesgambar", "Tes kirim gambar chart"), ("bantuan", "Daftar semua perintah")]
+
 
 
 def inline_utama():
@@ -379,6 +397,7 @@ def tombol_untuk(cmd, args, isi, uid=None, nama=""):
     elif cmd in ("/auto", "/otomatis"):          # QC 158b: semua pengaturan auto entry lewat tombol, tanpa ketik
         extra = [[("▶️ Nyalakan", "c:/auto on"), ("⏸ Pause", "c:/auto pause"), ("⏹ Stop", "c:/auto stop")],
                  [("🛡 Low risk", "c:/auto risiko aman"), ("⚖️ Medium", "c:/auto risiko sedang"), ("🔥 High risk", "c:/auto risiko agresif")],
+                 [("🏎 Imortal Lambo (paling stabil)", "c:/auto risiko imortal")],
                  [("⚙️ Lev 5x", "c:/auto lev 5"), ("⚙️ Lev 10x", "c:/auto lev 10"), ("⚙️ Lev 20x", "c:/auto lev 20")],
                  [("🧪 Simulasi", "c:/auto coba"), ("🟢 Live (uang asli)", "c:/auto live")],
                  [("✅ Ya, konfirmasi", "c:/auto ya"), ("📜 Riwayat", "c:/auto riwayat 10"), ("🔄 Segarkan", "c:/auto")]]

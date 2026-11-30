@@ -465,10 +465,24 @@ def _tugas_berkala():
             px = (B.get_tickers().get("BTCUSDT") or {}).get("last") or 0
             n = st.get("dca_n", 0) + 1
             import qse_dca as QD          # QC 135: tombol ceklis per orang dan semua, disematkan sampai semua beli
-            QD.kirim(f"🪙 <b>QSE v150 | JADWAL DCA BTC</b>\nHari ini jadwal beli BTC spot Rp100.000 (minggu ke-{n}).\n"
+            gold = []
+            try:          # QC 163: Senin + koreksi = GOLDEN MOMENT
+                Dg = B._raw("BTCUSDT", "D", 10)
+                c7g = Dg["close"].values.astype(float)[-7:]
+                kg = (px / max(c7g.max(), px) - 1) * 100 if px else 0
+                if kg <= -5:
+                    gold.append(f"koreksi {kg:.1f}% dari puncak 7 hari")
+                for v_ in QD._baca().get("beli", {}).values():
+                    if px and v_.get("px") and px < v_["px"]:
+                        gold.append(f"{v_.get('nama', 'anggota')} beli terakhir di {v_['px']:,.0f} ({(px / v_['px'] - 1) * 100:+.1f}%)")
+            except Exception as ex_g:
+                __import__("config").diam("qse_listener.py:golden", ex_g)
+            QD.kirim((f"🌟 <b>GOLDEN MOMENT · SENIN + BTC KOREKSI</b>\n" + "\n".join("• " + g_ for g_ in gold) + "\n\n" if gold else "")
+                     + f"🪙 <b>QSE v150 | JADWAL DCA BTC (WAJIB)</b>\nHari ini jadwal beli BTC spot Rp100.000 (minggu ke-{n}).\n"
                      + (f"Harga BTC sekarang {px:,.0f} USDT.\n" if px else "")
                      + "Beli sekarang dengan jumlah yang sama, jangan menunggu turun dan jangan lewati minggu ini walau harga naik. "
-                     "Uji 2018-2026: beli rutin tiap minggu +416%, lebih baik dari semua cara menunggu waktu beli.", f"dca{hari}")
+                     "Uji 2018-2026: beli rutin tiap minggu +416%, lebih baik dari semua cara menunggu waktu beli. "
+                     "Kartu ini dikirim ulang tiap jam sampai semua tekan ✅.", f"dca{hari}", wajib=True)
         except Exception as ex:
             print("[WARN] dca", ex)
     # pengingat beli kedua (opsional) maksimal sekali seminggu, Selasa sampai Minggu jam 08:00 WIB: hari pertama BTC
@@ -477,8 +491,8 @@ def _tugas_berkala():
     # +396.6%, 2022-26 +104.6% lawan +104.7%). Jadi ini untuk kenyamanan, bukan keunggulan.
     wd = time.gmtime(now).tm_wday
     minggu = int((now + 3 * 86400) // (7 * 86400))          # nomor minggu yang mulai Senin
-    if (wd != 0 and now - hari >= 3600 and now - hari <= 6 * 3600 and st.get("dca2_hari", 0) < hari
-            and st.get("dca2_minggu") != minggu):
+    if (os.environ.get("QSE_DCA2_LAMA", "0") == "1" and wd != 0 and now - hari >= 3600 and now - hari <= 6 * 3600          # QC 163: diganti qse_dca.jaga
+            and st.get("dca2_hari", 0) < hari and st.get("dca2_minggu") != minggu):
         _st({"dca2_hari": hari})
         try:
             import bybit_fetch as B
@@ -1027,6 +1041,7 @@ def _tugas_menit():
         import qse_dca as QD
         for m_ in QD.ingat() + QD.ingat_tidur():          # QC 152 pengingat siap tidur
             TG.send([m_])
+        QD.jaga()          # QC 163: Senin wajib dikirim ulang tiap jam, beli tambahan saat BTC di bawah harga beli terakhir
     except Exception as ex:
         print("[WARN] ingat dca", ex)
     try:          # QC 128: kabar BATALKAN LIMIT kalau sinyal asalnya sudah tidak berlaku (cek tiap 10 menit)

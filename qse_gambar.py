@@ -245,7 +245,7 @@ def terbukti(teks, paksa=False):
     try:          # QC 147: mode elit aktif, gambar hanya untuk sinyal ELIT
         import qse_elit as QE
         if QE.aktif():
-            return "SINYAL ELIT</b>" in t or QE.elit(t)[0]
+            return "SINYAL PALING STABIL</b>" in t or "SINYAL TERKUAT</b>" in t or "SINYAL ELIT</b>" in t or QE.elit(t)[0]
     except Exception as _ex:
         __import__("config").diam("qse_gambar.py:elit", _ex)
     s = _re.search(r"SKOR SINYAL (\d+)/100", t)

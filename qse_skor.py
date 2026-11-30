@@ -66,6 +66,7 @@ def _rsi(c):
 
 
 KF_TERAKHIR = {}
+M72_TERAKHIR = {}
 
 
 def kf_terakhir(sym, arah, maks=8 * 3600):
@@ -120,6 +121,11 @@ def fitur(k, it, df4=None, btc_j=None, vonis_skor=None, naik=None, jejak8=None, 
     vrel = (1 if vs >= 5 else -1 if vs <= -5 else 0) * d if vs == vs else float("nan")
     rsi = _rsi(c[-120:])
     m72 = (c[-1] / c[-19] - 1) * 100 * d if len(c) > 19 else float("nan")
+    try:          # QC 160: disimpan untuk IMORTAL LAMBO (qse_elit), sama dengan ciri riset gerak72_searah
+        import time as _t
+        M72_TERAKHIR[(sym, it["arah"])] = (_t.time(), m72)
+    except Exception as _ex:
+        __import__("config").diam("qse_skor.py:m72", _ex)
     de = (c[-1] - _ema(c[-300:], 50)) / atr * d if atr else float("nan")
     x = dict(jal=float(J["jalur"].index(k)) if k in J["jalur"] else float("nan"), d=float(d), kf=float(kf), cb=float(cb), nil=float(nil),
              sk=vs * d, vrel=float(vrel), nh=float(bool(naik)), rsi=float(rsi) if rsi is not None else float("nan"), m72=float(m72), de=float(de),
