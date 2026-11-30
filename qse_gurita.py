@@ -963,6 +963,8 @@ def _taker_binance(sym):
     try:
         import requests
         js = requests.get("https://fapi.binance.com/fapi/v1/klines", params=dict(symbol=sym, interval="4h", limit=3), timeout=4).json()
+        if not isinstance(js, list) or len(js) < 2:          # QC 165: koin tidak ada di Binance futures (bukan error, dulu KeyError -2)
+            return None
         k = js[-2]
         return float(k[9]) / max(float(k[5]), 1e-12)
     except Exception as _ex:

@@ -16,7 +16,11 @@ DASAR = 42
 def _harian(sym, n=40):
     r = requests.get(BYBIT_URL + "/v5/market/kline", timeout=10,
                      params={"category": "linear", "symbol": sym, "interval": "D", "limit": n})
-    rows = sorted(r.json()["result"]["list"], key=lambda x: int(x[0]))
+    js = r.json()
+    lst = (js.get("result") or {}).get("list") if isinstance(js, dict) else None
+    if not lst:          # QC 165: koin sudah tidak diperdagangkan di Bybit (dulu KeyError 'list'), dilewati tanpa error
+        return []
+    rows = sorted(lst, key=lambda x: int(x[0]))
     return [float(x[4]) for x in rows]
 
 

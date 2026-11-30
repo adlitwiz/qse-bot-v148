@@ -324,17 +324,21 @@ def kartu(jenis, nama, bsym, harga, s):
         alasan = "Turun tajam 2 hari (RSI2 di bawah 5) di dalam tren naik (di atas SMA200). Biasanya memantul."
         keluar_ = "Tanpa TP. Robot kirim perintah tutup saat RSI(2) di atas 70, paling lama 10 hari dagang."
     k_atr = "3 ATR" if jenis == "dipsaham" else "2 ATR"
+    cari = bsym.replace(".s", "")          # QC 164: di kolom cari Bybit ketik tanpa .s (contoh DAX = GER40, bukan "dax")
     rows = [f"🟢 <b>{nama} · BUY · {judul}</b>",
-            f"{alasan} Harga acuan {_fp(harga)}.",
+            f"<pre>CFD {bsym} BUY\nCari   {cari}\nEntry  {_fp(harga)} MARKET\nSL     {_fp(sl)}  rugi {jarak / harga * 100:.2f}%\nTP     tanpa</pre>",
+            f"📌 Di Bybit nama {nama} adalah <b>{bsym}</b>. Ketik <b>{cari}</b> di kolom cari tab CFD (cari pakai nama Bybit ini, bukan nama indeks atau komoditasnya).",
+            f"🧭 Alasan: {alasan}",
             "",
-            "<b>Langkah di Bybit:</b>",
-            f"1. Buka tab <b>CFD</b>, cari <b>{bsym}</b>.",
+            "<b>Langkah di Bybit (CFD tidak bisa entry otomatis, Bybit hanya membukanya lewat MT5):</b>",
+            f"1. Buka Bybit, tab <b>CFD</b>, ketik <b>{cari}</b>, pilih <b>{bsym}</b>.",
             "2. Pilih <b>Buy</b>, jenis order <b>Market</b>.",
-            "3. Isi <b>Quantity (Lots)</b> sesuai baris ukuran di bawah. Cek kolom Value ikut berubah.",
-            f"4. Centang <b>TP/SL</b>. Kosongkan TP. Isi SL = harga Buy Anda dikurangi <b>{_fp(jarak)}</b> ({k_atr}). "
-            f"Kalau harga Buy sama dengan acuan, SL di <b>{_fp(sl)}</b>.",
-            "5. Tekan <b>Buy</b>. Pastikan Free margin cukup (pindahkan USDT ke akun CFD dulu kalau 0).",
+            "3. Isi <b>Quantity (Lots)</b> sesuai baris 📏 UKURAN dengan nama kamu di bawah. Cek kolom Value ikut berubah.",
+            f"4. Centang <b>TP/SL</b>, kosongkan TP, isi SL <b>{_fp(sl)}</b>. Kalau harga Buy kamu beda dari {_fp(harga)}, SL = harga Buy dikurangi "
+            f"<b>{_fp(jarak)}</b> ({k_atr}).",
+            "5. Tekan <b>Buy</b>. Kalau Free margin 0, pindahkan USDT ke akun CFD dulu (Assets, Transfer, ke CFD).",
             "",
+            "📏 <b>UKURAN</b>",
             (f"<b>Ukuran: 1/4 risiko menu Modal</b> (akhir bulan banyak indeks sekaligus, bulan terburuk uji -4.6R dengan 1/4, "
              f"-18.4R dengan risiko penuh). SL {jarak / harga * 100:.2f}% dari harga:" if jenis == "tom" else
              f"<b>Ukuran (rugi di SL = risiko di menu Modal, SL {jarak / harga * 100:.2f}% dari harga):</b>"),
