@@ -14,7 +14,7 @@ LOCK_BOT = os.path.join(STATE_DIR, ".lock")
 
 
 
-VERSI_QC = "QC 155 (27 Nov 2026)"
+VERSI_QC = "QC 158 (30 Nov 2026)"
 
 
 def _scan_baris():
@@ -102,7 +102,7 @@ def mulai_laporan4j():
 
 
 # v172 QC 70: perintah yang isinya milik pengirim (posisi, modal, catatan). Balasannya bernama dan tombolnya terkunci ke pengirim.
-PRIBADI = {"/entry", "/pikir", "/status", "/slnapas", "/slok", "/slkena", "/sljalan", "/milikku", "/punyaku", "/tutup", "/tp", "/sl", "/batal", "/tpall", "/tpsemua", "/slall", "/slsemua", "/ubah",
+PRIBADI = {"/auto", "/otomatis", "/entry", "/pikir", "/status", "/slnapas", "/slok", "/slkena", "/sljalan", "/milikku", "/punyaku", "/tutup", "/tp", "/sl", "/batal", "/tpall", "/tpsemua", "/slall", "/slsemua", "/ubah",
            "/modify", "/modif", "/edit", "/modal", "/pindah", "/kelola", "/be", "/hapus", "/catat", "/serok", "/tambah", "/add", "/salah", "/otopsi", "/evalrugi", "/pasar", "/vonis", "/arahpasar"}
 BANTUAN = ("❓ <b>QSE v150 | INFO</b>\n\n"
            "Robot jalan otomatis: scan tiap 4 jam dan per jam, pantau posisi tiap menit, berita, peta BTC pagi 07:05 WIB, "
@@ -113,6 +113,8 @@ BANTUAN = ("❓ <b>QSE v150 | INFO</b>\n\n"
            "namanya tertulis di judul pesan.\n\n"
            "📊 <b>Status</b>: hasil hari ini, slot, dan tombol per posisi kamu\n"
            "📡 <b>Sinyal 4J</b>: sinyal valid sekarang plus rencana Sniper S/R, tiap kartu punya tombol 📋 Salin Setup\n"
+           "🤖 <b>/auto</b>: entry otomatis Bybit untuk kartu LAPIS (modal, leverage, on, pause, stop, live, riwayat)\n"
+           "💎 <b>/elit</b>: hanya sinyal terkuat (💎 LAPIS 1, 🔷 LAPIS 2, 🟢 LAPIS 3) yang masih valid, termasuk yang belum di-entry\n"
            "₿ <b>Cek BTC</b>: arah BTC, level, dan peta pasar\n"
            "💼 <b>Modal</b>: isi modal, leverage, entry per koin, risiko persen\n"
            "📝 <b>Entry</b>: catat posisi, cukup tempel blok yang disalin\n"
@@ -416,6 +418,11 @@ def balas(cmd, args, dari_main=False):
         return ("🩺 <b>KESEHATAN KODE</b>: " + f"{sum(n for _, n, _ in d_)} error diam di {len(d_)} tempat dalam 24 jam\n"
                 + "\n".join(f"{i + 1}. {k} {n}x: {TG.e(m[:120])}" for i, (k, n, m) in enumerate(d_[:25]))
                 + "\n\nKirim pesan ini ke Opus untuk diperbaiki.")
+    if cmd in ("/auto", "/otomatis"):          # QC 158 entry otomatis Bybit, hanya untuk akun pengirim sendiri
+        import qse_auto as AU
+        return AU.perintah(SY.uid_aktif(), args)
+    if cmd in ("/elit", "/terkuat"):          # QC 157 permintaan user: semua sinyal LAPIS yang masih valid, termasuk yang belum di-entry
+        return SY.sinyal_jalur(hanya_lapis=True)
     if cmd in ("/liar", "/koinliar"):         # QC 142 daftar koin liar seperti HMSTR
         import qse_liar as LI
         return LI.teks()
@@ -507,7 +514,7 @@ def balas(cmd, args, dari_main=False):
 
 
 JUDUL = {"/status": "STATUS", "/sinyal4j": "SINYAL 4J", "/cek": "CEK KOIN", "/berita": "BERITA", "/kabar": "BERITA",
-         "/viral": "BERITA", "/modal": "MODAL", "/lalat": "LALAT ABDUL", "/gurita": "OTAK GURITA", "/rencana": "RENCANA SNIPER", "/kebelet": "KEBELET SPOT", "/cfd": "CFD HARIAN", "/ict": "JALUR ICT", "/pikir": "OTAK UMUM", "/himbauan": "HIMBAUAN BTC", "/otopsi": "OTOPSI RUGI", "/liar": "KOIN LIAR", "/diam": "KESEHATAN KODE", "/tesgambar": "TES GAMBAR", "/pasar": "VONIS PASAR", "/vonis": "VONIS PASAR", "/arahpasar": "VONIS PASAR", "/bantuan": "INFO"}
+         "/viral": "BERITA", "/modal": "MODAL", "/lalat": "LALAT ABDUL", "/gurita": "OTAK GURITA", "/rencana": "RENCANA SNIPER", "/kebelet": "KEBELET SPOT", "/cfd": "CFD HARIAN", "/ict": "JALUR ICT", "/pikir": "OTAK UMUM", "/himbauan": "HIMBAUAN BTC", "/otopsi": "OTOPSI RUGI", "/liar": "KOIN LIAR", "/elit": "SINYAL ELIT", "/auto": "AUTO ENTRY", "/otomatis": "AUTO ENTRY", "/terkuat": "SINYAL ELIT", "/diam": "KESEHATAN KODE", "/tesgambar": "TES GAMBAR", "/pasar": "VONIS PASAR", "/vonis": "VONIS PASAR", "/arahpasar": "VONIS PASAR", "/bantuan": "INFO"}
 
 
 def _sisa_posisi():

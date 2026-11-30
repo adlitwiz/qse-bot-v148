@@ -2,6 +2,9 @@
 Riset: riset/upgrade/run_v266_elit.py (pilih subset PF >= 1.8 di 4 periode) dan run_v267_celah.py (risiko, slot, lapis).
 LAPIS 1 💎 ELIT  : SKOR SINYAL 80+, bukan koin liar, searah vonis baru <= 12 jam. Lot 2x.
 LAPIS 2 🔷       : SKOR SINYAL 70-79, bukan koin liar, searah vonis baru <= 12 jam. Lot 1x.
+LAPIS 3 🟢 (QC 156, run_v282/v283, dipasang atas pilihan user): SKOR 70+, bukan koin liar, TIDAK searah vonis baru, tapi 2+ teknik
+                 searah di koin sama dalam 8 jam. Lot 0.5x (risiko 0.5%). PF sendiri 4.72 / 1.46 / 1.23 / 1.19. Saldo dari 150: uji 719 jadi 914,
+                 12 bulan 292 jadi 325, 6 bulan 255 jadi 232. DD uji dan 12 bulan 29% jadi 24%, 6 bulan 18% jadi 24%. QSE_LAPIS3=0 mematikan.
 Lainnya ⚪ PANTAU SAJA (tanpa lot). 6 posisi berisiko per orang (qse_modal). Saldo 150 USDT, mulai ulang tiap periode, keluar QC 127, biaya ikut:
              latih            uji Jan25-Okt26   12 bulan          6 bulan
   SEKARANG   4302 DD 33%      639 DD 44%        192 DD 44%        230 DD 34%      PF 1.90 / 1.65 / 1.28 / 1.36, WR 34-36%
@@ -14,6 +17,7 @@ import re
 UJI = "PF 2.77 / 2.04 / 2.41 (uji, 12 bulan, 6 bulan), drawdown 18-29% (dulu 34-44%)"
 LOT_ELIT = float(os.environ.get("QSE_LOT_ELIT", "2.0"))
 LOT_LAPIS2 = float(os.environ.get("QSE_LOT_LAPIS2", "1.0"))
+LOT_LAPIS3 = float(os.environ.get("QSE_LOT_LAPIS3", "0.5"))
 
 
 def aktif():
@@ -30,8 +34,24 @@ def kartu_sinyal(t):
     return bool(_sym_arah(t)[0]) and bool(re.search(r"\nSL\s+[\d.]", t or ""))
 
 
+def konf8(sym, arah):
+    """QC 156: jumlah teknik searah di koin sama dalam 8 jam (termasuk sinyal ini), sama dengan kolom kf riset."""
+    n = 1
+    try:
+        import qse_skor as SKR
+        n = max(n, SKR.kf_terakhir(sym, arah) or 1)
+    except Exception as _ex:
+        __import__("config").diam("qse_elit.py:konf8", _ex)
+    try:
+        import qse_gurita as GR
+        n = max(n, len(GR._jejak_72j(jam=8).get((sym, arah), set())))
+    except Exception as _ex:
+        __import__("config").diam("qse_elit.py:jejak8", _ex)
+    return n
+
+
 def lapis(t, now=None):
-    """(1 ELIT, 2 LAPIS 2, 0 PANTAU), alasan kalau 0."""
+    """(1 ELIT, 2 LAPIS 2, 3 LAPIS 3, 0 PANTAU), alasan kalau 0."""
     sym, arah = _sym_arah(t)
     s = re.search(r"SKOR SINYAL (\d+)/100", t or "")
     sk = int(s.group(1)) if s else -1
@@ -48,7 +68,9 @@ def lapis(t, now=None):
     try:
         import qse_vonis as QV
         if QV.lot_vonis_baru(arah, now)[0] <= 1:
-            return 0, "tidak searah vonis baru (<= 12 jam)"
+            if os.environ.get("QSE_LAPIS3", "1") != "0" and sym and konf8(sym, arah) >= 2:
+                return 3, ""
+            return 0, "tidak searah vonis baru (<= 12 jam), teknik searah kurang dari 2"
     except Exception as _ex:
         __import__("config").diam("qse_elit.py:vonis", _ex)
         return 0, "vonis tidak terbaca"
@@ -58,7 +80,7 @@ def lapis(t, now=None):
 def elit(t, now=None):
     """(ya, alasan). ya hanya untuk lapis 1 (dipakai aturan gambar)."""
     lp, al = lapis(t, now)
-    return lp == 1, (al or ("lapis 2, skor 70-79" if lp == 2 else ""))
+    return lp == 1, (al or ("lapis 2, skor 70-79" if lp == 2 else "lapis 3, tidak searah vonis baru" if lp == 3 else ""))
 
 
 def _ganti_lot(teks, baris_baru):
@@ -110,7 +132,7 @@ def olah(teks, rujukan=None, now=None):
     """Tandai kartu sinyal dengan LAPIS di baris paling atas dan satu keputusan:
     💎 LAPIS 1 ELIT (lot 2x, x1.25 koin andalan, x1.5 pasangan wangi), 🔷 LAPIS 2 (lot 1x), ⚪ PANTAU SAJA (tanpa lot, jangan dibuka).
     rujukan = kartu lengkap untuk menilai. Bukan kartu sinyal, mode mati, atau sudah diproses: teks dikembalikan apa adanya."""
-    if not aktif() or not kartu_sinyal(teks) or "SINYAL ELIT</b>" in teks or "LAPIS 2</b>" in teks or "PANTAU SAJA</b> (" in teks:
+    if not aktif() or not kartu_sinyal(teks) or "SINYAL ELIT</b>" in teks or "LAPIS 2</b>" in teks or "LAPIS 3</b>" in teks or "PANTAU SAJA</b> (" in teks:
         return teks
     lp, alasan = lapis((rujukan or "") + "\n" + teks, now)
     if lp == 1:
@@ -137,8 +159,13 @@ def olah(teks, rujukan=None, now=None):
         badan = _rapikan(teks, 2, f"✅ AMBIL, 🔷 LAPIS 2 lot {LOT_LAPIS2:g}x")
         return (f"🔷 <b>LAPIS 2</b> · AMBIL lot {LOT_LAPIS2:g}x\nSkor 70-79, bukan koin liar, searah vonis baru. Lot setengah ELIT.\n"
                 + _ganti_lot(badan, _lot(teks, LOT_LAPIS2)))
+    if lp == 3:
+        badan = _rapikan(teks, 3, f"✅ AMBIL KECIL, 🟢 LAPIS 3 lot {LOT_LAPIS3:g}x")
+        return (f"🟢 <b>LAPIS 3</b> · AMBIL lot {LOT_LAPIS3:g}x\nSkor 70+, bukan koin liar, 2+ teknik searah, tapi tidak searah vonis baru. "
+                "Lot seperempat ELIT. Uji PF 1.46 / 1.23 / 1.19 (uji, 12 bulan, 6 bulan).\n"
+                + _ganti_lot(badan, _lot(teks, LOT_LAPIS3)))
     badan = _rapikan(teks, 0, "⚪ PANTAU SAJA, jangan dibuka")
-    return (f"⚪ <b>PANTAU SAJA</b> ({alasan}) · JANGAN DIBUKA\nHanya 💎 LAPIS 1 ELIT dan 🔷 LAPIS 2 yang memakai modal.\n"
+    return (f"⚪ <b>PANTAU SAJA</b> ({alasan}) · JANGAN DIBUKA\nHanya 💎 LAPIS 1, 🔷 LAPIS 2, dan 🟢 LAPIS 3 yang memakai modal.\n"
             + _ganti_lot(badan, ""))
 
 
@@ -171,3 +198,64 @@ def koin_liar(teks):
     except Exception as _ex:
         __import__("config").diam("qse_elit.py:koin_liar", _ex)
         return False
+
+
+def lapis_sinyal(sym, arah, k=None, it=None, skor=None, now=None):
+    """QC 157: (lapis, alasan, skor) untuk sinyal jalur tanpa kartu lengkap. Skor dihitung dari qse_skor kalau belum ada."""
+    if skor is None and k and it:
+        try:
+            import qse_skor as SKR
+            skor = SKR.skor(k, dict(it, sym=sym, arah=arah))[0]
+        except Exception as _ex:
+            __import__("config").diam("qse_elit.py:lapis_sinyal", _ex)
+    if skor is None:
+        return 0, "skor tidak terbaca", None
+    lp, al = lapis(f"<b>{sym} {arah}</b>\nSKOR SINYAL {int(skor)}/100", now)
+    return lp, al, int(skor)
+
+
+def label_pendek(lp, al=""):
+    """QC 157: satu label LAPIS yang sama di semua tempat (kartu, daftar, gurita, /elit)."""
+    if lp == 1:
+        return f"💎 LAPIS 1 ELIT · AMBIL lot {LOT_ELIT:g}x"
+    if lp == 2:
+        return f"🔷 LAPIS 2 · AMBIL lot {LOT_LAPIS2:g}x"
+    if lp == 3:
+        return f"🟢 LAPIS 3 · AMBIL lot {LOT_LAPIS3:g}x"
+    return "⚪ PANTAU SAJA" + (f" ({al})" if al else "") + " · JANGAN DIBUKA"
+
+
+def rank(teks):
+    """Urutan tampil: LAPIS 1 dulu, lalu 2, 3, lalu PANTAU."""
+    for b in (teks or "").split("\n")[:12]:          # baris kepala LAPIS pertama (baris penjelas PANTAU juga menyebut LAPIS 1)
+        b = b.strip()
+        if b.startswith("⚪ <b>PANTAU SAJA"):
+            return 0
+        if b.startswith("💎 <b>LAPIS 1") or b.startswith("💎 LAPIS 1"):
+            return 3
+        if b.startswith("🔷 <b>LAPIS 2") or b.startswith("🔷 LAPIS 2"):
+            return 2
+        if b.startswith("🟢 <b>LAPIS 3") or b.startswith("🟢 LAPIS 3"):
+            return 1
+    return 0
+
+
+def tandai(teks, sym, arah, k=None, it=None, now=None):
+    """QC 157: tiap kartu sinyal (daftar prioritas, sinyal valid, arah harian) wajib memperlihatkan LAPIS di baris atas."""
+    if not aktif() or not teks or "SINYAL ELIT</b>" in teks or "LAPIS 2</b>" in teks or "LAPIS 3</b>" in teks or "PANTAU SAJA</b> (" in teks:
+        return teks
+    m = re.search(r"SKOR SINYAL (\d+)/100", teks)
+    lp, al, sk = lapis_sinyal(sym, arah, k, it, int(m.group(1)) if m else None, now)
+    if sk is None:
+        return f"⚪ <b>PANTAU SAJA</b> (skor tidak terbaca) · JANGAN DIBUKA\n" + teks
+    ruj = f"<b>{sym} {arah}</b>\nSKOR SINYAL {sk}/100"
+    if kartu_sinyal(teks):
+        return olah(teks, rujukan=ruj, now=now)
+    kep = {1: f"💎 <b>LAPIS 1 · SINYAL ELIT</b> · AMBIL lot {LOT_ELIT:g}x", 2: f"🔷 <b>LAPIS 2</b> · AMBIL lot {LOT_LAPIS2:g}x",
+           3: f"🟢 <b>LAPIS 3</b> · AMBIL lot {LOT_LAPIS3:g}x"}.get(lp, f"⚪ <b>PANTAU SAJA</b> ({al}) · JANGAN DIBUKA")
+    return f"{kep} · skor {sk}\n" + teks
+
+
+def judul_gambar(teks):
+    """QC 157: label LAPIS untuk caption gambar, supaya gambar sinyal juga jelas ELIT atau bukan."""
+    return {3: "💎 LAPIS 1 ELIT", 2: "🔷 LAPIS 2", 1: "🟢 LAPIS 3"}.get(rank(teks), "")

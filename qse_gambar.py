@@ -297,8 +297,14 @@ def kirim_kartu(teks, teknik="", kirim_foto=None, kirim=None, buat=None, paksa=F
         cap = BM.caption_sinyal(teks)
     except Exception:
         cap = None
-    if cap and TG.panjang_terlihat("✅ TERBUKTI · " + cap) <= 1024:
-        mid = kirim_foto(png, "✅ <b>TERBUKTI</b> · " + cap)
+    try:          # QC 157: label LAPIS di caption gambar
+        import qse_elit as QE_c
+        lj = QE_c.judul_gambar(teks)
+    except Exception:
+        lj = ""
+    tb = f"✅ <b>TERBUKTI" + (f" · {lj}" if lj else "") + "</b>"
+    if cap and TG.panjang_terlihat("✅ TERBUKTI · " + lj + " · " + cap) <= 1024:
+        mid = kirim_foto(png, tb + " · " + cap)
         return [mid] if mid else (kirim([teks]) or [])
-    mid = kirim_foto(png, f"✅ <b>TERBUKTI · {sym} {arah}</b>  ·  kartu lengkap di bawah")
+    mid = kirim_foto(png, f"{tb} · <b>{sym} {arah}</b>  ·  kartu lengkap di bawah")
     return ([mid] if mid else []) + (kirim([teks]) or [])

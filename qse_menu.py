@@ -172,7 +172,7 @@ def kirim_menu(teks="🤖 <b>QSE v150 | MENU</b>\nMenu bawah dipasang lagi. Lipa
 # tampil di semua perangkat: (1) pesan MENU bertombol (inline) yang isinya sama dengan menu bawah, (2) tombol "/" atau "Menu" bawaan
 # Telegram di samping kolom ketik, berisi daftar perintah utama (setMyCommands). Menu bawah di HP tidak berubah.
 VERSI_INLINE = 2
-PERINTAH_TELEGRAM = [("menu", "Buka menu tombol (HP dan laptop)"), ("status", "Posisi dan order kamu"), ("sinyal4j", "Pindai sinyal 4 jam sekarang"),
+PERINTAH_TELEGRAM = [("menu", "Buka menu tombol (HP dan laptop)"), ("status", "Posisi dan order kamu"), ("sinyal4j", "Pindai sinyal 4 jam sekarang"), ("elit", "Sinyal terkuat LAPIS 1-3 yang masih valid"), ("auto", "Entry otomatis Bybit: status dan pengaturan"),
                      ("pasar", "Vonis arah semua altcoin detik ini"), ("cek", "Cek koin, contoh: /cek BTC"), ("berita", "Berita dan jadwal rilis"),
                      ("laporan4j", "Laporan sinyal 4 jam"), ("gurita", "Otak Gurita"), ("lalat", "Lalat Abdul"), ("cfd", "Jalur CFD harian"),
                      ("kebelet", "Kebelet Spot"), ("himbauan", "Himbauan BTC rawan dump atau pump"), ("otopsi", "Evaluasi rugi dan prompt Fable"),

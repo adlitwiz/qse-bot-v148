@@ -47,3 +47,12 @@ Semua aturan sinyal, lot, SL, dan TP hanya dipasang kalau lolos uji di data 2022
 1. Pilih aturan di periode latih, buktikan di uji, 12 bulan, dan 6 bulan sesudah biaya.
 2. Jangan kurangi frekuensi sinyal kecuali profit dan PF naik.
 3. Jalankan `python3 cek_mandiri.py --semua` sebelum mengirim update.
+
+## QC 158: Entry otomatis Bybit (/auto)
+Kartu 💎 LAPIS 1, 🔷 LAPIS 2, 🟢 LAPIS 3 bisa langsung di-entry di akun Bybit masing-masing. Robot lama tidak berubah.
+1. Buat API key baru di Bybit: izin Kontrak (Order dan Posisi) saja, TANPA Withdraw dan Transfer, batasi IP ke IP VPS.
+2. Di VPS buka `nano ~/qse_state/.env`, tambah dua baris per orang (uid Telegram terlihat di /auto):
+   `BYBIT_KEY_<uid>=...` dan `BYBIT_SECRET_<uid>=...`. Simpan, lalu `sudo systemctl restart qse-listener`.
+3. Di Telegram: /auto modal 100, /auto lev 10, /auto on. Mode awal SIMULASI (tanpa order). Pantau beberapa hari.
+4. Kalau sudah yakin: /auto live lalu /auto ya. Kembali ke simulasi: /auto coba. Matikan dan tutup semua: /auto stop lalu /auto ya.
+Riset dasar: riset/upgrade/run_v287_batas_auto.py. Tes: riset/upgrade/uji_qc158.py.

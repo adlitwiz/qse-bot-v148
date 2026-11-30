@@ -1,0 +1,797 @@
+"""QSE v150 QC 158 - 🤖 ENTRY OTOMATIS BYBIT (permintaan user 30 Nov 2026). Robot lama tidak diubah: sinyal tetap dikirim seperti biasa.
+Tambahan: kartu 💎 LAPIS 1, 🔷 LAPIS 2, 🟢 LAPIS 3 (sinyal teruji) bisa langsung di-entry di akun Bybit pemiliknya.
+
+Riset dasar (riset/upgrade/run_v287_batas_auto.py, saldo 150 USDT, biaya 0.15% ikut, keluar QC 127):
+  dipakai  : risiko per lapis 2% / 1% / 0.5% (lot kartu x 1%), maks 6 posisi, satu koin satu posisi.
+  ditolak  : risiko 1% rata (uji 914 jadi 608 USDT), maks 3 posisi (914 jadi 439), jeda sesudah 3 atau 5 rugi beruntun (turun),
+             batas rugi harian 3% (uji turun). Batas rugi harian 8% dan rem drawdown 25% tidak pernah aktif di sejarah, jadi dipasang
+             hanya sebagai PENGAMAN BENCANA (bug, berita besar), bukan aturan untung.
+  slippage : tiap 0.05% slippage tambahan per sisi menurunkan saldo uji 914 jadi 636. Jadi entry memakai order LIMIT IOC dengan batas
+             harga 0.15% dari harga sekarang (tidak pernah mengejar harga), bukan MARKET bebas.
+Keluar posisi memakai aturan robot yang sudah teruji (qse_saya.pantau: TP 20% di +0.5R, SL napas -0.25R, SL ke entry di +1R, SL berjalan
+jalur, jam ke-12, batas 30 jam). Modul ini hanya MENYALIN keputusan catatan robot ke Bybit tiap menit: SL hanya digeser ke arah aman,
+sisa posisi di Bybit mengikuti sisa di catatan, posisi ditutup di Bybit saat catatan menutupnya.
+
+Keamanan:
+  * Kunci API hanya dari file .env di VPS: BYBIT_KEY_<uid> dan BYBIT_SECRET_<uid> (uid Telegram pemilik). Tidak pernah ditulis ke log atau Telegram.
+  * Default MODE SIMULASI (tanpa order). Order sungguhan hanya sesudah pemilik mengetik /auto live lalu /auto ya.
+  * SL dipasang di Bybit bersama order entry. Kalau SL gagal dipasang: posisi langsung ditutup dan dilaporkan.
+  * Hanya pemilik akun yang bisa mengatur akunnya sendiri lewat /auto.
+Perintah: /auto (status), /auto modal 100, /auto lev 10, /auto on, /auto pause, /auto stop, /auto live, /auto coba, /auto riwayat 10, /auto ya.
+"""
+import fcntl
+import hashlib
+import hmac
+import json
+import math
+import os
+import time
+import urllib.parse
+
+import requests
+
+STATE_DIR = os.environ.get("QSE_STATE_DIR", os.path.join(os.path.dirname(os.path.abspath(__file__)), "state"))
+PATH = os.path.join(STATE_DIR, "auto.json")
+URL = os.environ.get("BYBIT_URL", "https://api.bybit.com")
+
+# ---------- batas keras (pengaman, bukan perintah) ----------
+BATAS = dict(
+    risiko_per_lot=1.0,       # % modal per 1x lot kartu: LAPIS 1 lot 2x = 2%, LAPIS 2 1x = 1%, LAPIS 3 0.5x = 0.5% (run_v287)
+    risiko_maks=3.0,          # % modal maksimum satu posisi walau lot kartu lebih besar (andalan, wangi, breakout)
+    maks_posisi=6,            # run_v267/v287: 6 slot lebih baik dari 3
+    rugi_harian=8.0,          # % ekuitas awal hari (WIB). Pengaman bencana: tidak membuka posisi baru sampai besok
+    rem_dd=25.0,              # % drawdown dari puncak: risiko separuh (pengaman bencana)
+    order_per_jam=6,
+    jeda_koin_jam=4,          # koin yang sama tidak dibuka lagi dalam 4 jam
+    slip_maks=0.15,           # % batas harga order LIMIT IOC dari harga sekarang
+    lev_maks_mutlak=25,       # /auto lev tidak bisa di atas ini
+    umur_sinyal_menit=30,     # kartu lebih tua dari ini tidak di-entry
+)
+LOG_MAKS = 300
+
+
+class BybitError(Exception):
+    def __init__(self, kode, pesan):
+        super().__init__(f"{kode} {pesan}")
+        self.kode = kode
+        self.pesan = pesan
+
+
+# ---------- state ----------
+def _baca():
+    try:
+        with open(PATH) as f:
+            return json.load(f)
+    except Exception:
+        return {}
+
+
+def ubah(fn):
+    os.makedirs(STATE_DIR, exist_ok=True)
+    with open(PATH + ".lock", "a") as lk:
+        fcntl.flock(lk, fcntl.LOCK_EX)
+        d = _baca()
+        hasil = fn(d)
+        tmp = PATH + ".tmp"
+        with open(tmp, "w") as f:
+            json.dump(d, f)
+        os.replace(tmp, PATH)
+        return hasil
+
+
+def _akun(d, uid):
+    a = d.setdefault(str(uid), {})
+    a.setdefault("aktif", False); a.setdefault("live", False); a.setdefault("modal", 0.0); a.setdefault("lev", 10)
+    a.setdefault("posisi", {}); a.setdefault("kunci", []); a.setdefault("log", []); a.setdefault("order_t", [])
+    a.setdefault("koin_t", {}); a.setdefault("hari", {}); a.setdefault("puncak", 0.0)
+    return a
+
+
+def _catat(a, teks):
+    a["log"] = (a.get("log", []) + [[int(time.time()), teks]])[-LOG_MAKS:]
+
+
+# ---------- klien Bybit v5 (HMAC) ----------
+def kunci(uid):
+    k = os.environ.get(f"BYBIT_KEY_{uid}") or ""
+    s = os.environ.get(f"BYBIT_SECRET_{uid}") or ""
+    return (k, s) if k and s else None
+
+
+class Klien:
+    def __init__(self, uid, sesi=None):
+        ks = kunci(uid)
+        if not ks:
+            raise BybitError("KUNCI", f"kunci API belum diisi di .env (BYBIT_KEY_{uid} dan BYBIT_SECRET_{uid})")
+        self._k, self._s = ks
+        self.S = sesi or requests.Session()
+        self.offset = 0
+        self.idx_mode = None          # 0 one-way, 1/2 hedge
+
+    def _ts(self):
+        return str(int(time.time() * 1000) + self.offset)
+
+    def _sinkron_waktu(self):
+        try:
+            r = self.S.get(URL + "/v5/market/time", timeout=10).json()
+            self.offset = int(int(r["result"]["timeNano"]) / 1e6 - time.time() * 1000)
+        except Exception as ex:
+            __import__("config").diam("qse_auto.py:waktu", ex)
+
+    def panggil(self, metode, path, params=None, coba=3):
+        params = params or {}
+        for i in range(coba):
+            ts = self._ts(); rw = "10000"
+            if metode == "GET":
+                qs = urllib.parse.urlencode(params)
+                isi = ts + self._k + rw + qs
+            else:
+                qs = json.dumps(params, separators=(",", ":"))
+                isi = ts + self._k + rw + qs
+            sig = hmac.new(self._s.encode(), isi.encode(), hashlib.sha256).hexdigest()
+            h = {"X-BAPI-API-KEY": self._k, "X-BAPI-TIMESTAMP": ts, "X-BAPI-SIGN": sig, "X-BAPI-RECV-WINDOW": rw,
+                 "Content-Type": "application/json"}
+            try:
+                if metode == "GET":
+                    r = self.S.get(URL + path + ("?" + qs if qs else ""), headers=h, timeout=15)
+                else:
+                    r = self.S.post(URL + path, data=qs, headers=h, timeout=15)
+            except Exception as ex:
+                if i == coba - 1:
+                    raise BybitError("JARINGAN", type(ex).__name__)
+                time.sleep(1.5 * (i + 1))
+                continue
+            if r.status_code in (403, 429) or r.status_code >= 500:
+                if i == coba - 1:
+                    raise BybitError(f"HTTP{r.status_code}", "server Bybit menolak atau sibuk")
+                time.sleep(2.0 * (i + 1))
+                continue
+            try:
+                js = r.json()
+            except Exception:
+                raise BybitError(f"HTTP{r.status_code}", "jawaban bukan JSON")
+            kode = js.get("retCode")
+            if kode == 0:
+                return js.get("result") or {}
+            if kode == 10002 and i < coba - 1:          # jam VPS beda dengan server
+                self._sinkron_waktu()
+                continue
+            if kode in (10006, 10016) and i < coba - 1:  # batas permintaan atau server sibuk
+                time.sleep(2.0 * (i + 1))
+                continue
+            raise BybitError(kode, str(js.get("retMsg"))[:160])
+        raise BybitError("GAGAL", "tidak ada jawaban")
+
+    # --- data akun ---
+    def ekuitas(self):
+        """(ekuitas USDT, saldo bisa dipakai). Akun UTA dulu, lalu akun klasik."""
+        for jenis in ("UNIFIED", "CONTRACT"):
+            try:
+                res = self.panggil("GET", "/v5/account/wallet-balance", {"accountType": jenis})
+            except BybitError as ex:
+                if jenis == "UNIFIED":
+                    continue
+                raise ex
+            for akun in res.get("list") or []:
+                for c in akun.get("coin") or []:
+                    if c.get("coin") == "USDT":
+                        eq = float(c.get("equity") or c.get("walletBalance") or 0)
+                        av = c.get("availableToWithdraw") or c.get("walletBalance") or 0
+                        try:
+                            av = float(av) if av != "" else eq
+                        except ValueError:
+                            av = eq
+                        if jenis == "UNIFIED" and akun.get("totalAvailableBalance") not in (None, ""):
+                            av = float(akun["totalAvailableBalance"])
+                        return eq, av
+        return 0.0, 0.0
+
+    def posisi(self, sym=None):
+        p = {"category": "linear", "settleCoin": "USDT"} if not sym else {"category": "linear", "symbol": sym}
+        out = []
+        cur = None
+        for _ in range(5):
+            q = dict(p, limit=200, **({"cursor": cur} if cur else {}))
+            res = self.panggil("GET", "/v5/position/list", q)
+            out += [x for x in res.get("list") or [] if float(x.get("size") or 0) > 0]
+            cur = res.get("nextPageCursor")
+            if not cur:
+                break
+        return out
+
+    def info(self, sym):
+        return info_koin(sym, self.S)
+
+    def set_lev(self, sym, lev):
+        try:
+            self.panggil("POST", "/v5/position/set-leverage", {"category": "linear", "symbol": sym,
+                                                                  "buyLeverage": str(lev), "sellLeverage": str(lev)})
+        except BybitError as ex:
+            if str(ex.kode) != "110043":          # leverage sudah sama
+                raise
+
+    def order(self, **p):
+        """Order dengan positionIdx yang cocok. Mode posisi akun (one-way atau hedge) dikenali dari penolakan pertama Bybit."""
+        sisi_posisi = p["side"] if not p.get("reduceOnly") else ("Sell" if p["side"] == "Buy" else "Buy")
+        idx = 0 if self.idx_mode != "hedge" else (1 if sisi_posisi == "Buy" else 2)
+        body = dict(category="linear", positionIdx=idx, **p)
+        try:
+            return self.panggil("POST", "/v5/order/create", body, coba=1)
+        except BybitError as ex:
+            if str(ex.kode) == "10001" and "position idx" in ex.pesan.lower() and self.idx_mode is None:
+                self.idx_mode = "hedge"
+                body["positionIdx"] = 1 if sisi_posisi == "Buy" else 2
+                return self.panggil("POST", "/v5/order/create", body, coba=1)
+            raise
+
+    def pasang_sl(self, sym, sl, idx):
+        self.panggil("POST", "/v5/position/trading-stop", {"category": "linear", "symbol": sym, "tpslMode": "Full",
+                                                           "stopLoss": str(sl), "slTriggerBy": "MarkPrice", "positionIdx": idx})
+
+    def batal_semua(self, sym):
+        try:
+            self.panggil("POST", "/v5/order/cancel-all", {"category": "linear", "symbol": sym})
+        except BybitError as ex:
+            __import__("config").diam("qse_auto.py:batal", ex)
+
+    def pnl_tutup(self, n=20):
+        return self.panggil("GET", "/v5/position/closed-pnl", {"category": "linear", "limit": min(max(int(n), 1), 100)}).get("list") or []
+
+
+def _publik(path, params, sesi=None):
+    r = (sesi or requests).get(URL + path, params=params, timeout=15).json()
+    if r.get("retCode") != 0:
+        raise BybitError(r.get("retCode"), str(r.get("retMsg"))[:120])
+    return r.get("result") or {}
+
+
+def info_koin(sym, sesi=None):
+    """Aturan koin di Bybit: langkah qty, qty minimal, nilai minimal, tick harga, leverage maksimal, status."""
+    res = _publik("/v5/market/instruments-info", {"category": "linear", "symbol": sym}, sesi)
+    x = (res.get("list") or [{}])[0]
+    lf, pf, lv = x.get("lotSizeFilter", {}), x.get("priceFilter", {}), x.get("leverageFilter", {})
+    return dict(step=float(lf.get("qtyStep") or 0), qmin=float(lf.get("minOrderQty") or 0),
+                nmin=float(lf.get("minNotionalValue") or 5), tick=float(pf.get("tickSize") or 0),
+                lev_maks=float(lv.get("maxLeverage") or 1), status=x.get("status"))
+
+
+def harga_bybit(sym, sesi=None):
+    lst = _publik("/v5/market/tickers", {"category": "linear", "symbol": sym}, sesi).get("list") or []
+    return float(lst[0].get("lastPrice") or 0) if lst else 0.0
+
+
+def _bulat_bawah(x, step):
+    if step <= 0:
+        return x
+    return math.floor(x / step + 1e-9) * step
+
+
+def _fmt(x, step):
+    d = max(0, -int(math.floor(math.log10(step)))) if step and step < 1 else 0
+    return f"{_bulat_bawah(x, step):.{d}f}" if step else f"{x:g}"
+
+
+def _fmt_px(x, tick):
+    if not tick:
+        return f"{x:g}"
+    d = max(0, -int(math.floor(math.log10(tick)))) if tick < 1 else 0
+    return f"{round(x / tick) * tick:.{d}f}"
+
+
+# ---------- membaca kartu ----------
+def baca_kartu(teks):
+    """dict(sym, arah, lapis, lot, entry, sl, tps, a, b) dari kartu LAPIS, atau None."""
+    import re
+    import qse_elit as QE
+    rk = QE.rank(teks)
+    if not rk:
+        return None
+    sym, arah = QE._sym_arah(teks)
+    if not sym:
+        return None
+    import qse_btcmap as BM
+    lv = BM.level_dari_kartu(teks)
+    m = re.search(r"AMBIL lot ([\d.]+)x", teks)
+    lot = float(m.group(1)) if m else {3: QE.LOT_ELIT, 2: QE.LOT_LAPIS2, 1: QE.LOT_LAPIS3}[rk]
+    rg = re.search(r"Range\s+([\d.,]+)\s+sampai\s+([\d.,]+)", teks)
+    a_b = (float(rg.group(1).replace(",", "")), float(rg.group(2).replace(",", ""))) if rg else (None, None)
+    if not lv.get("entry") or not lv.get("sl"):
+        return None
+    return dict(sym=sym, arah=arah, lapis={3: 1, 2: 2, 1: 3}[rk], lot=lot, entry=lv["entry"], sl=lv["sl"], tps=lv.get("tps"),
+                a=a_b[0], b=a_b[1])
+
+
+# ---------- keputusan entry ----------
+def _hari_wib(t=None):
+    return time.strftime("%Y-%m-%d", time.gmtime((t or time.time()) + 7 * 3600))
+
+
+def rencana(a, s, px, eq, info):
+    """Ukuran order dari modal, risiko lapis, jarak SL, dan batas leverage. Return (dict rencana, None) atau (None, alasan)."""
+    L = s["arah"] == "LONG"
+    if px <= 0:
+        return None, "harga Bybit tidak terbaca"
+    if (L and px <= s["sl"]) or ((not L) and px >= s["sl"]):
+        return None, "harga sudah melewati SL"
+    r0 = abs(s["entry"] - s["sl"])
+    if s.get("a") and s.get("b"):
+        if not (min(s["a"], s["b"]) <= px <= max(s["a"], s["b"])):
+            return None, f"harga {px:g} di luar range entry kartu"
+    elif abs(px - s["entry"]) > 0.3 * r0:
+        return None, "harga sudah lari lebih dari 0.3R dari entry kartu"
+    jarak = abs(px - s["sl"])
+    if jarak / px < 0.003:
+        return None, "SL terlalu dekat (di bawah 0.3%)"
+    modal = min(float(a.get("modal") or 0), eq) if eq > 0 else float(a.get("modal") or 0)
+    if modal < 5:
+        return None, "modal bot di bawah 5 USDT, isi /auto modal"
+    rp = min(s["lot"] * BATAS["risiko_per_lot"], BATAS["risiko_maks"])
+    pk = max(float(a.get("puncak") or 0), eq)
+    if pk > 0 and eq > 0 and (1 - eq / pk) * 100 > BATAS["rem_dd"]:
+        rp *= 0.5
+    risiko_usd = modal * rp / 100
+    qty = risiko_usd / jarak
+    lev_user = min(int(a.get("lev") or 1), int(info["lev_maks"]), BATAS["lev_maks_mutlak"])
+    jatah_margin = modal / BATAS["maks_posisi"]
+    if qty * px > jatah_margin * lev_user:          # leverage tidak cukup: posisi diperkecil, risiko ikut turun
+        qty = jatah_margin * lev_user / px
+    qty = _bulat_bawah(qty, info["step"])
+    if qty < info["qmin"] or qty * px < max(info["nmin"], 5.0):
+        return None, f"ukuran terlalu kecil ({qty * px:.2f} USDT, minimal {max(info['nmin'], 5.0):g}). Naikkan /auto modal"
+    lev = max(1, min(lev_user, math.ceil(qty * px / jatah_margin)))
+    return dict(qty=qty, lev=lev, risiko=qty * jarak, rp=qty * jarak / modal * 100, modal=modal, notional=qty * px), None
+
+
+def _boleh_buka(a, s, now):
+    if not a.get("aktif"):
+        return "bot belum dinyalakan (/auto on)"
+    if a.get("pause"):
+        return "bot di-pause"
+    if len(a.get("posisi", {})) >= BATAS["maks_posisi"]:
+        return f"sudah {BATAS['maks_posisi']} posisi otomatis"
+    if any(p["sym"] == s["sym"] for p in a.get("posisi", {}).values()):
+        return "koin ini sudah dipegang bot"
+    if now - float(a.get("koin_t", {}).get(s["sym"], 0)) < BATAS["jeda_koin_jam"] * 3600:
+        return f"koin ini baru dibuka kurang dari {BATAS['jeda_koin_jam']} jam lalu"
+    if len([t for t in a.get("order_t", []) if now - t < 3600]) >= BATAS["order_per_jam"]:
+        return "batas order per jam"
+    h = a.get("hari", {})
+    if h.get("tgl") == _hari_wib(now) and h.get("stop"):
+        return f"rugi hari ini sudah {BATAS['rugi_harian']:g}% (pengaman), lanjut besok"
+    return None
+
+
+def _kirim(teks):
+    try:
+        import telegram_notify as TG
+        TG.send([teks])
+    except Exception as ex:
+        print("[WARN] auto kirim", ex)
+
+
+def _nama(uid):
+    try:
+        import qse_saya as SY
+        return SY.nama_pengguna(uid)
+    except Exception:
+        return str(uid)
+
+
+def pengguna_auto():
+    return [u for u, a in _baca().items() if isinstance(a, dict) and a.get("aktif")]
+
+
+def sinyal(teks, t_kartu=None, klien=None):
+    """Dipanggil sesudah kartu sinyal disiarkan. Kartu LAPIS di-entry untuk tiap akun yang /auto on. Return daftar laporan."""
+    try:
+        s = baca_kartu(teks)
+    except Exception as ex:
+        __import__("config").diam("qse_auto.py:baca", ex)
+        return []
+    if not s:
+        return []
+    now = time.time()
+    if t_kartu and now - t_kartu > BATAS["umur_sinyal_menit"] * 60:
+        return []
+    out = []
+    for uid in pengguna_auto():
+        try:
+            out.append(_entry_satu(uid, s, now, klien))
+        except Exception as ex:
+            __import__("config").diam("qse_auto.py:entry", ex)
+            out.append(f"🤖 <b>AUTO {_nama(uid)}</b>: {s['sym']} {s['arah']} gagal diproses ({type(ex).__name__}). Tidak ada order.")
+    out = [x for x in out if x]
+    for x in out:
+        _kirim(x)
+    return out
+
+
+def _entry_satu(uid, s, now, klien=None):
+    kk = f"{s['sym']}|{s['arah']}|{int(now // 14400)}"
+    a0 = _akun(_baca(), uid)
+    if kk in a0.get("kunci", []):
+        return ""
+    alasan = _boleh_buka(a0, s, now)
+    nm = _nama(uid)
+    lp = {1: "💎 LAPIS 1", 2: "🔷 LAPIS 2", 3: "🟢 LAPIS 3"}[s["lapis"]]
+    if alasan:
+        def f0(d):
+            a = _akun(d, uid); a["kunci"] = (a["kunci"] + [kk])[-200:]; _catat(a, f"lewati {s['sym']} {s['arah']}: {alasan}")
+        ubah(f0)
+        return f"🤖 <b>AUTO {nm}</b> · {lp} {s['sym']} {s['arah']} dilewati: {alasan}."
+    live = bool(a0.get("live"))
+    k = klien
+    if k is None and (live or kunci(uid)):
+        k = Klien(uid)
+    sesi = getattr(k, "S", None)
+    px = harga_bybit(s["sym"], sesi)
+    info = info_koin(s["sym"], sesi)
+    if info.get("status") not in (None, "Trading"):
+        return f"🤖 <b>AUTO {nm}</b> · {s['sym']} tidak bisa ditransaksikan di Bybit ({info.get('status')})."
+    eq, av = k.ekuitas() if k else (float(a0.get("modal") or 0), float(a0.get("modal") or 0))
+    rc, alasan = rencana(a0, s, px, eq, info)
+    if not rc:
+        def f1(d):
+            a = _akun(d, uid); a["kunci"] = (a["kunci"] + [kk])[-200:]; _catat(a, f"lewati {s['sym']}: {alasan}")
+        ubah(f1)
+        return f"🤖 <b>AUTO {nm}</b> · {lp} {s['sym']} {s['arah']} dilewati: {alasan}."
+    if live and rc["notional"] / rc["lev"] > av * 0.95:
+        return f"🤖 <b>AUTO {nm}</b> · {s['sym']} dilewati: saldo bebas Bybit {av:.2f} USDT tidak cukup untuk margin {rc['notional'] / rc['lev']:.2f}."
+    side = "Buy" if s["arah"] == "LONG" else "Sell"
+    batas = px * (1 + BATAS["slip_maks"] / 100) if side == "Buy" else px * (1 - BATAS["slip_maks"] / 100)
+    teks_rc = (f"{lp} <b>{s['sym']} {s['arah']}</b> qty {_fmt(rc['qty'], info['step'])} (~{rc['notional']:.1f} USDT), leverage {rc['lev']}x, "
+               f"SL {_fmt_px(s['sl'], info['tick'])}, risiko {rc['risiko']:.2f} USDT ({rc['rp']:.2f}% dari modal bot {rc['modal']:.0f})"
+               + (f", TP 20% di {_fmt_px(s['tps'], info['tick'])}" if s.get("tps") else ""))
+    if not live:
+        def f2(d):
+            a = _akun(d, uid); a["kunci"] = (a["kunci"] + [kk])[-200:]; a["koin_t"][s["sym"]] = now
+            a["order_t"] = [t for t in a["order_t"] if now - t < 3600] + [now]
+            a.setdefault("bayangan", []).append(dict(t=int(now), sym=s["sym"], arah=s["arah"], lapis=s["lapis"], px=px, sl=s["sl"],
+                                                     qty=rc["qty"], risiko=round(rc["risiko"], 4)))
+            a["bayangan"] = a["bayangan"][-200:]
+            _catat(a, f"SIMULASI entry {s['sym']} {s['arah']} di {px:g}")
+        ubah(f2)
+        return f"🧪 <b>AUTO {nm} (SIMULASI, tanpa order)</b>\nAkan entry: " + teks_rc + f"\nHarga sekarang {px:g}. Ketik /auto live untuk order sungguhan."
+    # ---------- order sungguhan ----------
+    link = ("q" + hashlib.sha1(f"{uid}|{kk}".encode()).hexdigest())[:30]
+    def f3(d):
+        a = _akun(d, uid); a["kunci"] = (a["kunci"] + [kk])[-200:]; a["koin_t"][s["sym"]] = now
+        a["order_t"] = [t for t in a["order_t"] if now - t < 3600] + [now]
+    ubah(f3)
+    if k.posisi(s["sym"]):
+        return f"🤖 <b>AUTO {nm}</b> · {s['sym']} dilewati: sudah ada posisi di Bybit untuk koin ini (manual). Tidak ditumpuk."
+    k.set_lev(s["sym"], rc["lev"])
+    sl_t = _fmt_px(s["sl"], info["tick"])
+    try:
+        k.order(symbol=s["sym"], side=side, orderType="Limit", qty=_fmt(rc["qty"], info["step"]), price=_fmt_px(batas, info["tick"]),
+                timeInForce="IOC", orderLinkId=link, stopLoss=sl_t, slTriggerBy="MarkPrice", tpslMode="Full")
+    except BybitError as ex:
+        ubah(lambda d: _catat(_akun(d, uid), f"order {s['sym']} ditolak {ex.kode}"))
+        return f"🤖 <b>AUTO {nm}</b> · {s['sym']} order ditolak Bybit ({ex.kode}: {ex.pesan}). Tidak ada posisi."
+    time.sleep(1.0)
+    ps = [p for p in k.posisi(s["sym"]) if p.get("side") == side]
+    if not ps:
+        return f"🤖 <b>AUTO {nm}</b> · {s['sym']} tidak terisi (harga lari lebih dari {BATAS['slip_maks']:g}%). Tidak ada posisi, tidak dikejar."
+    p = ps[0]; qty = float(p["size"]); avg = float(p.get("avgPrice") or px); idx = int(p.get("positionIdx") or 0)
+    if not float(p.get("stopLoss") or 0):
+        try:
+            k.pasang_sl(s["sym"], sl_t, idx)
+        except BybitError as ex:
+            try:
+                k.order(symbol=s["sym"], side="Sell" if side == "Buy" else "Buy", orderType="Market", qty=_fmt(qty, info["step"]),
+                        reduceOnly=True)
+            except BybitError:
+                return (f"🚨 <b>AUTO {nm}: {s['sym']} TERBUKA TANPA SL</b> dan gagal ditutup otomatis ({ex.kode}). "
+                        f"BUKA BYBIT SEKARANG, pasang SL {sl_t} atau tutup posisi.")
+            return f"🚨 <b>AUTO {nm}</b> · SL {s['sym']} gagal dipasang ({ex.kode}), posisi langsung ditutup. Cek Bybit."
+    tp_id = None
+    if s.get("tps"):
+        try:          # TP sebagian 20% sebagai order LIMIT reduce-only, sama dengan aturan robot (TP 20% di +0.5R)
+            q20 = _bulat_bawah(qty * 0.2, info["step"])
+            if q20 >= info["qmin"]:
+                r_ = k.order(symbol=s["sym"], side="Sell" if side == "Buy" else "Buy", orderType="Limit", qty=_fmt(q20, info["step"]),
+                             price=_fmt_px(s["tps"], info["tick"]), reduceOnly=True, timeInForce="GTC")
+                tp_id = (r_ or {}).get("orderId")
+        except BybitError as ex:
+            __import__("config").diam("qse_auto.py:tp20", ex)
+    lid = _catat_robot(uid, s, avg, qty, rc["lev"])
+    catatan_lid = "" if lid else ("\n⚠️ Posisi ini gagal dicatat di buku robot (mungkin ada catatan arah lawan). Hanya SL Bybit yang menjaga, "
+                                  "kelola TP dan geser SL manual.")
+    def f4(d):
+        a = _akun(d, uid)
+        a["posisi"][link] = dict(sym=s["sym"], arah=s["arah"], side=side, qty0=qty, entry=avg, sl=float(sl_t), idx=idx, t=int(now),
+                                 lapis=s["lapis"], ledger=lid, tp_id=tp_id, step=info["step"], tick=info["tick"])
+        _catat(a, f"ENTRY {s['sym']} {s['arah']} qty {qty:g} di {avg:g}")
+    ubah(f4)
+    return (f"🤖 <b>AUTO ENTRY {nm}</b> ✅\n{teks_rc.replace('qty ' + _fmt(rc['qty'], info['step']), 'qty ' + _fmt(qty, info['step']))}\n"
+            f"Terisi di {avg:g}. SL terpasang di Bybit. Robot mengawal: TP 20%, SL napas, SL ke entry, SL berjalan, batas waktu." + catatan_lid)
+
+
+def _catat_robot(uid, s, avg, qty, lev):
+    """Catat ke buku trade robot milik uid supaya aturan keluar teruji (pantau) jalan. Return id catatan."""
+    try:
+        import qse_saya as SY
+        SY.pakai(uid)
+        try:
+            SY.entry([s["arah"], "MARKET", s["sym"], f"{avg:.10g}", "SL", f"{s['sl']:.10g}", "USDT", f"{avg * qty:.2f}", "LEV", str(lev)])
+            d = SY._baca(SY._path_uid(str(uid)))
+            ok = [v for v in d.get("open", {}).values() if v["sym"] == s["sym"] and v["arah"] == s["arah"]]
+            return max(ok, key=lambda v: v.get("created_ts", 0))["id"] if ok else None
+        finally:
+            SY.pakai(None)
+    except Exception as ex:
+        __import__("config").diam("qse_auto.py:catat_robot", ex)
+        return None
+
+
+# ---------- kawal posisi tiap menit ----------
+def tik(klien_dari=None):
+    """Salin keputusan catatan robot ke Bybit untuk tiap akun live. Aman dipanggil tiap menit. Return daftar laporan."""
+    out = []
+    for uid, a in list(_baca().items()):
+        if not isinstance(a, dict) or not a.get("live") or not (a.get("posisi") or a.get("aktif")):
+            continue
+        try:
+            k = klien_dari(uid) if klien_dari else Klien(uid)
+            out += _kawal(uid, k)
+        except BybitError as ex:
+            if str(ex.kode) == "KUNCI":
+                continue
+            __import__("config").diam("qse_auto.py:tik", ex)
+        except Exception as ex:
+            __import__("config").diam("qse_auto.py:tik", ex)
+    for x in out:
+        _kirim(x)
+    return out
+
+
+def _ledger(uid):
+    import qse_saya as SY
+    return SY._baca(SY._path_uid(str(uid)))
+
+
+def _kawal(uid, k):
+    out = []
+    nm = _nama(uid)
+    now = time.time()
+    eq, _ = k.ekuitas()
+    def fh(d):
+        a = _akun(d, uid); h = a["hari"]; tg = _hari_wib(now)
+        if h.get("tgl") != tg:
+            a["hari"] = h = dict(tgl=tg, eq0=eq, stop=False)
+        a["puncak"] = max(float(a.get("puncak") or 0), eq)
+        if not h.get("stop") and h.get("eq0") and eq <= h["eq0"] * (1 - BATAS["rugi_harian"] / 100):
+            h["stop"] = True
+            return True
+        return False
+    if ubah(fh):
+        out.append(f"🛑 <b>AUTO {nm}</b>: ekuitas turun {BATAS['rugi_harian']:g}% hari ini (pengaman bencana). "
+                   "Tidak membuka posisi baru sampai besok 00:00 WIB. Posisi yang jalan tetap dikawal SL.")
+    a = _akun(_baca(), uid)
+    if not a.get("posisi"):
+        return out
+    nyata = {(p["symbol"], p["side"]): p for p in k.posisi()}
+    try:
+        led = _ledger(uid)
+    except Exception as ex:
+        __import__("config").diam("qse_auto.py:ledger", ex)
+        return out
+    buka_led = led.get("open", {})
+    selesai = []
+    for link, ps in list(a["posisi"].items()):
+        p = nyata.get((ps["sym"], ps["side"]))
+        it = buka_led.get(ps.get("ledger") or "")
+        lawan = "Sell" if ps["side"] == "Buy" else "Buy"
+        if not p:          # posisi sudah tidak ada di Bybit (SL, TP, atau ditutup manual)
+            k.batal_semua(ps["sym"])
+            if it:
+                _tutup_ledger(uid, ps["sym"])
+            selesai.append(link)
+            out.append(f"🤖 <b>AUTO {nm}</b> · {ps['sym']} {ps['arah']} sudah selesai di Bybit. Hasil ada di /auto riwayat.")
+            continue
+        size = float(p["size"])
+        if not ps.get("ledger"):          # tidak tercatat di buku robot: hanya dijaga SL Bybit, tidak ditutup otomatis
+            if not float(p.get("stopLoss") or 0):
+                try:
+                    k.pasang_sl(ps["sym"], _fmt_px(ps["sl"], ps["tick"]), int(p.get("positionIdx") or ps["idx"]))
+                    out.append(f"🤖 <b>AUTO {nm}</b> · SL {ps['sym']} hilang di Bybit, dipasang lagi di {_fmt_px(ps['sl'], ps['tick'])}.")
+                except BybitError as ex:
+                    out.append(f"🚨 <b>AUTO {nm}: {ps['sym']} TANPA SL</b> di Bybit dan gagal dipasang ({ex.kode}). Pasang SL sekarang.")
+            continue
+        if not it:          # catatan robot menutup posisi ini (batas waktu, jam ke-12, sinyal batal, TP jalur)
+            try:
+                k.batal_semua(ps["sym"])
+                k.order(symbol=ps["sym"], side=lawan, orderType="Market", qty=_fmt(size, ps["step"]), reduceOnly=True)
+                selesai.append(link)
+                out.append(f"🤖 <b>AUTO {nm}</b> · {ps['sym']} {ps['arah']} DITUTUP di Bybit mengikuti keputusan robot.")
+            except BybitError as ex:
+                out.append(f"⚠️ <b>AUTO {nm}</b> · gagal menutup {ps['sym']} ({ex.kode}). Akan dicoba lagi menit berikutnya.")
+            continue
+        # sisa posisi mengikuti catatan (TP sebagian dari robot)
+        target = ps["qty0"] * float(it.get("sisa", 1.0))
+        lebih = _bulat_bawah(size - target, ps["step"])
+        if lebih >= ps["step"] and lebih > 0 and size - lebih > 0:
+            try:
+                k.order(symbol=ps["sym"], side=lawan, orderType="Market", qty=_fmt(lebih, ps["step"]), reduceOnly=True)
+                out.append(f"🤖 <b>AUTO {nm}</b> · {ps['sym']} ambil untung sebagian {lebih:g} mengikuti robot.")
+            except BybitError as ex:
+                __import__("config").diam("qse_auto.py:sebagian", ex)
+        # SL hanya digeser ke arah aman
+        sl_led = float(it.get("sl") or 0); sl_ex = float(p.get("stopLoss") or 0)
+        L = ps["side"] == "Buy"
+        if sl_led > 0:
+            lebih_aman = (sl_ex <= 0) or (sl_led > sl_ex if L else sl_led < sl_ex)
+            if lebih_aman and abs(sl_led - sl_ex) >= ps["tick"]:
+                try:
+                    k.pasang_sl(ps["sym"], _fmt_px(sl_led, ps["tick"]), int(p.get("positionIdx") or ps["idx"]))
+                    out.append(f"🤖 <b>AUTO {nm}</b> · SL {ps['sym']} digeser ke {_fmt_px(sl_led, ps['tick'])} di Bybit.")
+                except BybitError as ex:
+                    if sl_ex <= 0:
+                        out.append(f"🚨 <b>AUTO {nm}: {ps['sym']} TANPA SL</b> di Bybit dan gagal dipasang ({ex.kode}). Cek Bybit sekarang.")
+                    else:
+                        __import__("config").diam("qse_auto.py:geser_sl", ex)
+    if selesai:
+        def fs(d):
+            a2 = _akun(d, uid)
+            for l_ in selesai:
+                ps_ = a2["posisi"].pop(l_, None)
+                if ps_:
+                    _catat(a2, f"SELESAI {ps_['sym']} {ps_['arah']}")
+        ubah(fs)
+    return out
+
+
+def _tutup_ledger(uid, sym):
+    try:
+        import qse_saya as SY
+        SY.pakai(uid)
+        try:
+            SY.tutup([sym])
+        finally:
+            SY.pakai(None)
+    except Exception as ex:
+        __import__("config").diam("qse_auto.py:tutup_ledger", ex)
+
+
+# ---------- perintah /auto ----------
+def _ringkas(uid, a):
+    mode = "🟢 LIVE (order sungguhan)" if a.get("live") else "🧪 SIMULASI (tanpa order)"
+    st = "nyala" if a.get("aktif") and not a.get("pause") else "pause" if a.get("pause") else "mati"
+    rows = [f"🤖 <b>AUTO ENTRY · {_nama(uid)}</b>", f"Status: <b>{st}</b> · Mode: {mode}",
+            f"Modal bot: <b>{float(a.get('modal') or 0):g} USDT</b> · Leverage maks: <b>{a.get('lev')}x</b>",
+            f"Kunci API: {'✅ terbaca' if kunci(uid) else '❌ belum ada (isi .env di VPS: BYBIT_KEY_' + str(uid) + ' dan BYBIT_SECRET_' + str(uid) + ')'}"]
+    if kunci(uid):
+        try:
+            k = Klien(uid); eq, av = k.ekuitas()
+            rows.append(f"Saldo Bybit: ekuitas {eq:.2f} USDT, bebas {av:.2f} USDT")
+            for p in k.posisi():
+                rows.append(f"• {p['symbol']} {'LONG' if p['side'] == 'Buy' else 'SHORT'} {p['size']} @ {p.get('avgPrice')} · "
+                            f"SL {p.get('stopLoss') or '❌ TANPA SL'} · floating {float(p.get('unrealisedPnl') or 0):+.2f} USDT"
+                            + (" · 🤖" if any(x["sym"] == p["symbol"] for x in a.get("posisi", {}).values()) else " · manual"))
+        except BybitError as ex:
+            rows.append(f"Saldo Bybit: gagal dibaca ({ex.kode}: {ex.pesan})")
+    rows.append(f"Posisi otomatis: {len(a.get('posisi', {}))}/{BATAS['maks_posisi']}")
+    rows.append("Yang di-entry: hanya kartu 💎 LAPIS 1 (risiko 2%), 🔷 LAPIS 2 (1%), 🟢 LAPIS 3 (0.5%). Pengaman: rugi harian "
+                f"{BATAS['rugi_harian']:g}%, rem drawdown {BATAS['rem_dd']:g}%, order LIMIT IOC maks slippage {BATAS['slip_maks']:g}%.")
+    rows.append("Perintah: /auto modal 100, /auto lev 10, /auto on, /auto pause, /auto stop, /auto live, /auto coba, /auto riwayat 10")
+    return "\n".join(rows)
+
+
+def perintah(uid, args):
+    """/auto ... untuk akun pengirim sendiri. uid = id Telegram pengirim."""
+    if not uid:
+        return "Perintah /auto harus dikirim dari akun Telegram pribadi (bukan tombol bersama)."
+    uid = str(uid)
+    args = [x.upper() for x in (args or [])]
+    sub = args[0] if args else ""
+    angka = None
+    if len(args) > 1:
+        try:
+            angka = float(args[1].replace(",", ".").rstrip("X"))
+        except ValueError:
+            angka = None
+    now = time.time()
+    if sub in ("", "STATUS", "SALDO"):
+        return _ringkas(uid, _akun(_baca(), uid))
+    if sub == "MODAL":
+        if angka is None or angka < 0 or angka > 1e7:
+            return "Format: /auto modal 100 (USDT yang boleh dipakai bot, bot tidak memakai lebih dari ini)."
+        a = _akun(_baca(), uid)
+        if angka > float(a.get("modal") or 0):
+            ubah(lambda d: _akun(d, uid).update(konfirm=dict(aksi="MODAL", nilai=angka, t=now)))
+            return f"Naikkan modal bot ke {angka:g} USDT? Ketik /auto ya dalam 30 detik."
+        ubah(lambda d: (_akun(d, uid).update(modal=angka), _catat(_akun(d, uid), f"modal {angka:g}")))
+        return f"✅ Modal bot sekarang {angka:g} USDT."
+    if sub in ("LEV", "LEVERAGE"):
+        if angka is None or not (1 <= angka <= BATAS["lev_maks_mutlak"]):
+            return f"Format: /auto lev 10 (1 sampai {BATAS['lev_maks_mutlak']}). Bot boleh memakai lebih rendah, tidak pernah lebih tinggi."
+        a = _akun(_baca(), uid)
+        if angka > float(a.get("lev") or 0):
+            ubah(lambda d: _akun(d, uid).update(konfirm=dict(aksi="LEV", nilai=int(angka), t=now)))
+            return f"Naikkan leverage maksimal ke {int(angka)}x? Ketik /auto ya dalam 30 detik."
+        ubah(lambda d: (_akun(d, uid).update(lev=int(angka)), _catat(_akun(d, uid), f"lev {int(angka)}")))
+        return f"✅ Leverage maksimal sekarang {int(angka)}x."
+    if sub in ("ON", "START", "NYALA"):
+        ubah(lambda d: (_akun(d, uid).update(aktif=True, pause=False), _catat(_akun(d, uid), "on")))
+        a = _akun(_baca(), uid)
+        return ("✅ Auto entry NYALA dalam mode " + ("🟢 LIVE." if a.get("live") else "🧪 SIMULASI (tanpa order). Pantau beberapa hari, lalu /auto live.")
+                + ("" if float(a.get("modal") or 0) >= 5 else "\n⚠️ Modal bot belum diisi: /auto modal 100"))
+    if sub == "PAUSE":
+        ubah(lambda d: (_akun(d, uid).update(pause=True), _catat(_akun(d, uid), "pause")))
+        return "⏸ Auto entry PAUSE: tidak membuka posisi baru. Posisi yang jalan tetap dikawal."
+    if sub in ("STOP", "OFF"):
+        ubah(lambda d: _akun(d, uid).update(konfirm=dict(aksi="STOP", t=now)))
+        return "Tutup SEMUA posisi otomatis di Bybit lalu matikan bot? Ketik /auto ya dalam 30 detik."
+    if sub == "LIVE":
+        if not kunci(uid):
+            return f"Kunci API belum ada. Isi .env di VPS: BYBIT_KEY_{uid}=... dan BYBIT_SECRET_{uid}=..., lalu restart listener."
+        ubah(lambda d: _akun(d, uid).update(konfirm=dict(aksi="LIVE", t=now)))
+        return ("⚠️ Mode LIVE memakai uang sungguhan di Bybit. Kartu LAPIS akan langsung di-entry dengan SL di Bybit. "
+                "Ketik /auto ya dalam 30 detik untuk menyalakan.")
+    if sub in ("COBA", "SIMULASI", "DRY"):
+        ubah(lambda d: (_akun(d, uid).update(live=False), _catat(_akun(d, uid), "simulasi")))
+        return "🧪 Mode SIMULASI: tidak ada order baru. Posisi yang sudah terbuka tidak dikawal otomatis lagi, kawal manual di Bybit."
+    if sub == "YA":
+        a = _akun(_baca(), uid); kf = a.get("konfirm") or {}
+        if not kf or now - float(kf.get("t", 0)) > 30:
+            ubah(lambda d: _akun(d, uid).pop("konfirm", None))
+            return "Tidak ada yang menunggu konfirmasi, atau sudah lewat 30 detik."
+        ubah(lambda d: _akun(d, uid).pop("konfirm", None))
+        if kf["aksi"] == "MODAL":
+            ubah(lambda d: (_akun(d, uid).update(modal=kf["nilai"]), _catat(_akun(d, uid), f"modal {kf['nilai']:g}")))
+            return f"✅ Modal bot sekarang {kf['nilai']:g} USDT."
+        if kf["aksi"] == "LEV":
+            ubah(lambda d: (_akun(d, uid).update(lev=kf["nilai"]), _catat(_akun(d, uid), f"lev {kf['nilai']}")))
+            return f"✅ Leverage maksimal sekarang {kf['nilai']}x."
+        if kf["aksi"] == "LIVE":
+            ubah(lambda d: (_akun(d, uid).update(live=True), _catat(_akun(d, uid), "LIVE")))
+            return "🟢 Mode LIVE aktif. Pastikan /auto on dan /auto modal sudah benar."
+        if kf["aksi"] == "STOP":
+            return _stop(uid)
+    if sub == "RIWAYAT":
+        return riwayat(uid, int(angka or 10))
+    return _ringkas(uid, _akun(_baca(), uid))
+
+
+def _stop(uid):
+    rows = []
+    a = _akun(_baca(), uid)
+    if a.get("live") and kunci(uid):
+        try:
+            k = Klien(uid)
+            nyata = {(p["symbol"], p["side"]): p for p in k.posisi()}
+            for link, ps in a.get("posisi", {}).items():
+                p = nyata.get((ps["sym"], ps["side"]))
+                k.batal_semua(ps["sym"])
+                if p:
+                    try:
+                        k.order(symbol=ps["sym"], side="Sell" if ps["side"] == "Buy" else "Buy", orderType="Market",
+                                qty=_fmt(float(p["size"]), ps["step"]), reduceOnly=True)
+                        rows.append(f"• {ps['sym']} ditutup")
+                    except BybitError as ex:
+                        rows.append(f"• {ps['sym']} GAGAL ditutup ({ex.kode}), tutup manual di Bybit")
+                _tutup_ledger(uid, ps["sym"])
+        except BybitError as ex:
+            rows.append(f"Bybit tidak bisa dihubungi ({ex.kode}). Tutup posisi manual di Bybit.")
+    ubah(lambda d: (_akun(d, uid).update(aktif=False, pause=False, posisi={}), _catat(_akun(d, uid), "STOP")))
+    return "⏹ Auto entry DIMATIKAN." + ("\n" + "\n".join(rows) if rows else "")
+
+
+def riwayat(uid, n=10):
+    n = max(1, min(int(n), 50))
+    a = _akun(_baca(), uid)
+    rows = [f"📜 <b>RIWAYAT AUTO · {_nama(uid)}</b>"]
+    if a.get("live") and kunci(uid):
+        try:
+            for x in Klien(uid).pnl_tutup(n):
+                rows.append(f"• {x.get('symbol')} {'LONG' if x.get('side') == 'Sell' else 'SHORT'} qty {x.get('qty')} · "
+                            f"masuk {x.get('avgEntryPrice')} keluar {x.get('avgExitPrice')} · <b>{float(x.get('closedPnl') or 0):+.2f} USDT</b>")
+        except BybitError as ex:
+            rows.append(f"Riwayat Bybit gagal dibaca ({ex.kode}).")
+    else:
+        for x in (a.get("bayangan") or [])[-n:][::-1]:
+            rows.append(f"• 🧪 {time.strftime('%d/%m %H:%M', time.gmtime(x['t'] + 7 * 3600))} {x['sym']} {x['arah']} di {x['px']:g}, SL {x['sl']:g}, "
+                        f"risiko {x['risiko']:g} USDT (simulasi)")
+    for t_, teks in (a.get("log") or [])[-n:][::-1]:
+        rows.append(f"  {time.strftime('%d/%m %H:%M', time.gmtime(t_ + 7 * 3600))} {teks}")
+    return "\n".join(rows) if len(rows) > 1 else rows[0] + "\nBelum ada catatan."

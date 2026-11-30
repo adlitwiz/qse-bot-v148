@@ -65,6 +65,16 @@ def _rsi(c):
     return 100 - 100 / (1 + au / max(ad, 1e-12))
 
 
+KF_TERAKHIR = {}
+
+
+def kf_terakhir(sym, arah, maks=8 * 3600):
+    """QC 156: konfluensi 8 jam terakhir yang dihitung saat skor sinyal (sym, arah) dibuat. None kalau tidak ada atau basi."""
+    import time as _t
+    v = KF_TERAKHIR.get((sym, arah))
+    return v[1] if v and _t.time() - v[0] <= maks else None
+
+
 def fitur(k, it, df4=None, btc_j=None, vonis_skor=None, naik=None, jejak8=None, jejak72=None):
     """Ciri satu sinyal (dict nama -> nilai), sama dengan definisi riset v238b. df4 = candle 4J koin (tes), lainnya diambil live."""
     import qse_strat as ST
@@ -97,6 +107,11 @@ def fitur(k, it, df4=None, btc_j=None, vonis_skor=None, naik=None, jejak8=None, 
         jejak72 = GR._jejak_72j(jam=72) if jejak72 is None else jejak72
     kunci = (sym, it["arah"])
     kf = len(jejak8.get(kunci, set()) | {k})
+    try:          # QC 156: disimpan untuk LAPIS 3 (qse_elit), definisi sama dengan riset (jalur berbeda searah di koin sama, 8 jam)
+        import time as _t
+        KF_TERAKHIR[kunci] = (_t.time(), kf)
+    except Exception as _ex:
+        __import__("config").diam("qse_skor.py:kf", _ex)
     lain = jejak72.get(kunci, set()) - {k}
     cb = len(lain)
     emas = any((k, p) in ST.COMBO_EMAS for p in lain); fix = any(j == k and pas <= lain for j, pas in ST.COMBO_FIX)

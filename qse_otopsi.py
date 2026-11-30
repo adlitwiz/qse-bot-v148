@@ -249,7 +249,7 @@ BERULANG_N = 3          # pola sama muncul >= 3 kali dalam 14 hari = kandidat ri
 
 def berulang(kode, closed, t_ms):
     """Berapa kali pola ini tercatat di otopsi 14 hari terakhir (sebelum trade ini)."""
-    return sum(1 for c in closed if kode in (c.get("pola") or []) and 0 < t_ms - (c.get("closed_ts") or 0) <= 14 * 24 * JAM)
+    return sum(1 for c in closed if kode in (c.get("pola_otopsi") or (c.get("pola") if isinstance(c.get("pola"), list) else None) or []) and 0 < t_ms - (c.get("closed_ts") or 0) <= 14 * 24 * JAM)
 
 
 def _grup_skor(s):
@@ -416,7 +416,10 @@ def cek(now=None, ambil=None):
                 for c in dd.get("closed", []):
                     k_ = (c.get("sym"), c.get("closed_ts"))
                     if k_ in simpan:
-                        c["pola"] = simpan[k_]
+                        c["pola_otopsi"] = simpan[k_]          # QC 157: dulu menimpa 'pola' (nama teknik) dan membuat rekap 7 hari error
+                    if isinstance(c.get("pola"), list):
+                        c["pola_otopsi"] = c.get("pola_otopsi") or c["pola"]
+                        c["pola"] = c.get("pola_lama") if isinstance(c.get("pola_lama"), str) else (c.get("jalur") or "manual")
             SY.ubah(isi)
         return out
     return _isi_otopsi()

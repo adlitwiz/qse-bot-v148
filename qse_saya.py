@@ -3022,6 +3022,13 @@ def pantau():
     for v in d0["open"].values():
         if v["status"] == "TERISI" and (v.get("ikut") or str(v.get("jalur", "")) in JALUR_TERBUKTI()):
             peta_j[(v["sym"], v["arah"])] = jalur_posisi(v["sym"], v["arah"])
+        elif v["status"] == "TERISI" and not v.get("ikut") and not v.get("sl_manual"):
+            try:          # QC 157: posisi tercatat manual (kasus ATOM ELIT) disambung ke sinyal jalur yang searah dan entry-nya dekat
+                jp_ = jalur_posisi(v["sym"], v["arah"])
+                if jp_ and jp_.get("entry") and abs(float(jp_["entry"]) - float(v["entry"])) <= 1.5 * max(abs(float(v["entry"]) - float(v["sl"])), 1e-12):
+                    peta_j[(v["sym"], v["arah"])] = jp_
+            except Exception as _ex:
+                __import__("config").diam("qse_saya.py:sambung", _ex)
 
     def f(d):
         pesan = []
@@ -4267,7 +4274,7 @@ def evaluasi(hari=90):
         return (c.get("fill_ts") or c.get("created_ts") or c.get("closed_ts", 0)) + 7 * 3600000
     hari_nm = ["Minggu", "Senin", "Selasa", "Rabu", "Kamis", "Jumat", "Sabtu"]
     grup("Asal entry", lambda c: c.get("jalur", "manual").capitalize(), 1)
-    grup("Pola", lambda c: c.get("pola", "manual"))
+    grup("Pola", lambda c: c.get("pola") if isinstance(c.get("pola"), str) and c.get("pola") else "manual")
     grup("Koin", lambda c: c["sym"])
     grup("Hari masuk", lambda c: hari_nm[int((wib(c) // 86400000 + 4) % 7)])
     grup("Jam masuk (WIB)", lambda c: f"{int(wib(c) % 86400000 // 3600000) // 4 * 4:02d}-{int(wib(c) % 86400000 // 3600000) // 4 * 4 + 4:02d}")
@@ -5340,7 +5347,7 @@ def TG_e(x):
     return TG.e(x)
 
 
-def sinyal_jalur(jam=False):
+def sinyal_jalur(jam=False, hanya_lapis=False):
     """/scan dan /sinyal4j: sinyal jalur terbukti yang bisa diikuti SEKARANG, aturan sama dengan pesan 4 jam:
     sinyal maks 2 candle 4J dan harga masih dalam 0.5R dari entry robot (EMA, RSI, McGinley, SnR, SMC, Ichimoku),
     MSB, Order Block, dan GZH hanya sinyal candle terakhir. Koin yang kamu pegang tidak ditampilkan."""
@@ -5582,9 +5589,28 @@ def sinyal_jalur(jam=False):
                       "jadi tidak ditampilkan. Order STOP baru terisi kalau harga MENEMBUS entry.")
     blok_tunggu = ("\n\n⏳ <b>ORDER MENUNGGU TERISI</b> (Tembus Trendline, pasang order ini di Bybit, bukan MARKET)\n\n"
                    + "\n\n".join(tunggu)) if tunggu else ""
-    kartu.sort(key=lambda z: (z[1], z[0]), reverse=True)          # jagoan sejati dulu, searah BTC, lalu label terbukti, lalu PF jalur
-    n_sem = len([1 for z in kartu if not (ST.lolos_mode(z[0]) or z[1][0])])
-    kartu = [z for z in kartu if ST.lolos_mode(z[0]) or z[1][0]]          # QC 63: jagoan sejati lolos mode sinyal
+    try:          # QC 157: tiap sinyal valid memperlihatkan LAPIS, LAPIS 1 paling atas, koin liar tidak ditawarkan
+        import qse_elit as QE_s
+        k2 = []
+        for p_, key_, x_ in kartu:
+            if QE_s.aktif() and QE_s.koin_liar(x_):
+                continue
+            k2.append((p_, key_, QE_s.tandai(x_, *QE_s._sym_arah(x_))))
+        kartu = k2
+        rk_ = QE_s.rank
+    except Exception as _ex:
+        __import__("config").diam("qse_saya.py:lapis", _ex)
+        rk_ = lambda _t: 0
+    kartu.sort(key=lambda z: (rk_(z[2]), z[1], z[0]), reverse=True)          # LAPIS dulu, jagoan sejati, searah BTC, label, PF jalur
+    n_sem = len([1 for z in kartu if not (ST.lolos_mode(z[0]) or z[1][0] or rk_(z[2]))])
+    kartu = [z for z in kartu if ST.lolos_mode(z[0]) or z[1][0] or rk_(z[2])]          # QC 63: jagoan sejati lolos, QC 157: LAPIS lolos
+    if hanya_lapis:          # QC 157 /elit: hanya sinyal terkuat (LAPIS 1, 2, 3) yang masih valid di harga sekarang
+        kartu = [f"{ST.medali(i)} <b>ELIT {i}</b>\n{x}" for i, (p, _, x) in enumerate([z for z in kartu if rk_(z[2])], 1)]
+        if not kartu:
+            return ("💎 <b>SINYAL ELIT</b>\nBelum ada sinyal 💎 LAPIS 1, 🔷 LAPIS 2, atau 🟢 LAPIS 3 yang masih valid di harga sekarang. "
+                    "Semua jalur sudah dicek. Sinyal baru dicek tiap candle 4J tutup: 03, 07, 11, 15, 19, 23 WIB.")
+        return ("💎 <b>SINYAL ELIT</b> (masih valid di harga sekarang, terkuat paling atas). Sinyal yang sudah kamu pegang diberi tanda.\n\n"
+                + "\n\n".join(kartu[:6]) + (f"\n\n+{len(kartu) - 6} sinyal LAPIS lain" if len(kartu) > 6 else ""))
     if n_sem and not jam:
         blok_tunggu += (f"\n\nℹ️ {n_sem} sinyal dengan nilai di bawah "
                         "8 (skor label di bawah 3) disembunyikan otomatis, karena hasil ujinya jauh lebih rendah.")

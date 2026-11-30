@@ -73,6 +73,16 @@ def _scan_abdul(arah, sumber):
         print("[WARN] scan abdul", ex)
 
 
+def _auto(teks):
+    """QC 158: kartu LAPIS yang baru disiarkan diteruskan ke entry otomatis Bybit (hanya akun yang /auto on)."""
+    try:
+        import qse_auto as AU
+        if AU.pengguna_auto():
+            AU.sinyal(teks, time.time())
+    except Exception as ex:
+        __import__("config").diam("qse_listener.py:auto", ex)
+
+
 def _kirim_kartu(b_, teknik="", paksa=False):
     """QC 143: kartu sinyal terbukti bagus (NILAI 9/10 atau skor 80+) dan bukan koin liar wajib bergambar. Lainnya teks seperti dulu."""
     try:
@@ -84,10 +94,12 @@ def _kirim_kartu(b_, teknik="", paksa=False):
         __import__("config").diam("qse_listener.py:elit", ex)
     try:
         import qse_gambar as GB
-        return GB.kirim_kartu(b_, teknik, paksa=paksa)
+        ids = GB.kirim_kartu(b_, teknik, paksa=paksa)
     except Exception as ex:
         __import__("config").diam("qse_listener.py:_kirim_kartu", ex)
-        return TG.send([b_]) or []
+        ids = TG.send([b_]) or []
+    _auto(b_)
+    return ids
 
 
 def _scan_vonis(arah):
@@ -322,10 +334,11 @@ def _tugas_berkala():
                         png = GB.chart_sinyal(*sa_, lv["entry"], lv["sl"], lv["tps"], lv["tp"], lv["sup"], lv["res"], teknik=nama)
                         if not png:
                             TG.catat_gambar("gagal", f"chart {sa_[0]} tidak terbuat (data candle 4J gagal diambil)")
-                        elif cap and TG.panjang_terlihat("✅ TERBUKTI · " + cap) <= 1024:
-                            mid = TG.kirim_foto(png, "✅ <b>TERBUKTI</b> · " + cap)
+                        elif cap and TG.panjang_terlihat("✅ TERBUKTI · LAPIS 1 ELIT · " + cap) <= 1024:
+                            mid = TG.kirim_foto(png, "✅ <b>TERBUKTI" + (f" · {QE_.judul_gambar(rk)}" if QE_.judul_gambar(rk) else "") + "</b> · " + cap)
                         else:          # QC 145: kartu terlalu panjang untuk caption, gambar tetap dikirim lalu kartu lengkap di bawahnya
-                            mid0 = TG.kirim_foto(png, f"✅ <b>TERBUKTI · SINYAL {no}/{len(kumpul)} · {sa_[0]} {sa_[1]}</b>  ·  kartu lengkap di bawah")
+                            mid0 = TG.kirim_foto(png, f"✅ <b>TERBUKTI · " + (f"{QE_.judul_gambar(rk)} · " if QE_.judul_gambar(rk) else "")
+                                                 + f"SINYAL {no}/{len(kumpul)} · {sa_[0]} {sa_[1]}</b>  ·  kartu lengkap di bawah")
                             if mid0:
                                 mid = (TG.send([f"📌 <b>SINYAL {no}/{len(kumpul)}</b>\n" + rk]) or [mid0])[0]
                     except StopIteration:
@@ -345,6 +358,7 @@ def _tugas_berkala():
                             TG.send([cr])
                     except Exception as ex:
                         print("[WARN] cara pasang", ex)
+                    _auto(rk)          # QC 158 entry otomatis (kunci unik per koin dan candle, tidak dobel)
                     continue
                 try:
                     tambah = BM.baris_kartu(m, pr) if BM else []          # v150: TF, kategori, S/R, komando BTC, skor, rekam jejak
@@ -1202,6 +1216,11 @@ def _tugas_menit():
             TG.send(["👤 <b>QSE v150 | TRADE KAMU</b>\n\n" + "\n".join(pesan)])
     except Exception as ex:
         print("[WARN] pantau", ex)
+    try:          # QC 158: salin keputusan robot (SL, TP sebagian, tutup) ke posisi otomatis di Bybit
+        import qse_auto as AU
+        AU.tik()
+    except Exception as ex:
+        __import__("config").diam("qse_listener.py:auto_tik", ex)
     try:
         sb = SY.siaga_berita()
         if sb:

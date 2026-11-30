@@ -747,7 +747,14 @@ def modal_buru(d):
             blok = SY.blok_salin(px, sl, tp, tp, "MARKET", t, sym=p["sym"], arah=p["arah"], sebagian=True,
                                  catatan_tp="" if tp else "sisa 80% ikut SL berjalan")
             atur = "📲 TPawal: tutup 20% lalu SL ke -0.25R, untung +1R SL ke entry. Sisa 80% ikut aturan jalur. Belum aman di jam ke-30: tutup."
-        out.append(f"🐙 <b>SINYAL GURITA MODAL: {p['sym']} {p['arah']} MARKET</b>  ·  🟦 KELAS UTAMA\n"
+        try:          # QC 157: LAPIS tampil di baris paling atas kartu gurita
+            import qse_elit as QE_g
+            lap_t = (QE_g.label_pendek(lapis_).split(" · ")[0] + f" · AMBIL, risiko {rp:.3g}%" + (f" · skor {sk_s:.0f}" if sk_s is not None else "") + "\n"
+                     if lapis_ in (1, 2, 3) else "")
+        except Exception as _ex:
+            __import__("config").diam("qse_gurita.py:lapis_t", _ex)
+            lap_t = ""
+        out.append(lap_t + f"🐙 <b>SINYAL GURITA MODAL: {p['sym']} {p['arah']} MARKET</b>  ·  🟦 KELAS UTAMA\n"
                    f"⭐ {konf} teknik searah ({k}" + (f", {kawan}" if kawan else "") + f")  ·  BTC 4J {bj:+.1f}% dari EMA 50, searah\n"
                    + blok + "\n" + atur
                    + f"\n💼 Buku gurita {m['saldo']:.2f} USDT. Risiko {rp:.3g}% = <b>{usd:.2f} USDT</b> kalau SL kena (SL {sl_pct:.1f}% dari harga)"

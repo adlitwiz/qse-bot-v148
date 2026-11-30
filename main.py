@@ -1950,23 +1950,32 @@ def _blok(no, r, s, status, led=None, tambahan=None):
     return _kartu(no, r, s, jl, status, led, catatan=[TG.e(z) for z in (tambahan or [])])
 
 
+def _nama_pola(c):
+    """QC 157: 'pola' trade bisa list (pola otopsi QC 141). Ambil nama teknik yang bisa di-hash."""
+    k = c.get("pola")
+    if isinstance(k, (list, tuple, set, dict)) or not k:
+        k = c.get("order") if isinstance(c.get("order"), str) and c.get("order") else (c.get("jalur") or "manual")
+    return str(k)
+
+
 def _rekap(led, now, hari=1, judul="REKAP KEMARIN", why_ok=("SL", "BE", "TP2")):
     b = int(dt.datetime(now.year, now.month, now.day, tzinfo=dt.timezone.utc).timestamp() * 1000)
     a = b - hari * 86400000
     cl = [c for c in led["closed"] if c.get("why") in why_ok and a <= c.get("closed_ts", 0) < b]
     if not cl:
         return f"{GARIS}\n🗓️ <b>{judul}</b>\nTidak ada trade yang selesai."
+    cl = [dict(c, result_r=float(c.get("result_r") or 0)) for c in cl]
     net = sum(c["result_r"] for c in cl)
     win = sum(1 for c in cl if c["result_r"] > 0)
     rows = [GARIS, f"🗓️ <b>{judul}</b>", f"{'🟩' if net >= 0 else '🟥'} <b>{len(cl)} trade  ·  WR {win / len(cl) * 100:.0f}%  ·  {net:+.2f}R</b>"]
     ik = {"TP2": "🏆", "BE": "⚖️", "SL": "🛑", "TUTUP": "✋"}
     if hari == 1:
-        rows += [f"{ik.get(c['why'], '•')} {TG.e(c['sym'])} {c['arah']}  ·  {TG.e(c.get('pola', c.get('order', 'manual')))}  ·  "
+        rows += [f"{ik.get(c['why'], '•')} {TG.e(c['sym'])} {c['arah']}  ·  {TG.e(_nama_pola(c))}  ·  "
                  f"{c['why']} {c['result_r']:+.2f}R" for c in cl]
     else:
         per = {}
         for c in cl:
-            k = c.get("pola", "manual")
+            k = _nama_pola(c)
             per.setdefault(k, [0, 0.0])
             per[k][0] += 1
             per[k][1] += c["result_r"]
@@ -2382,6 +2391,15 @@ def _pesan_tf(tf, results, sel, tag_of, led, events, syms, now, tfs=("240", "60"
             import qse_strat as ST_
             for sym, arah, ket, it_, kartu_, lv in ring:
                 pr = ST_.prioritas(kunci, it_)
+                try:          # QC 157: tiap kartu di daftar prioritas wajib memperlihatkan LAPIS. Koin liar tidak disiarkan (QC 155)
+                    import qse_elit as QE_m
+                    import qse_liar as LI_m
+                    if QE_m.aktif() and os.environ.get("QSE_SIAR_LIAR", "0") != "1" and LI_m.liar(sym)[0]:
+                        continue
+                    kartu_ = QE_m.tandai(kartu_, sym, arah, kunci, it_)
+                    lv = dict(lv, lapis=QE_m.rank(kartu_), lapis_t=kartu_.split("\n")[0] if QE_m.rank(kartu_) or "PANTAU SAJA" in kartu_.split("\n")[0] else "")
+                except Exception as _ex:
+                    __import__("config").diam("main.py:lapis", _ex)
                 try:          # QC 98: satu label kelas saja, dari keputusan per sinyal (sama dengan saringan siaran)
                     import qse_ditahan as DT_k
                     kl_ = DT_k.kelas(kunci, it_)[0]
@@ -2412,12 +2430,13 @@ def _pesan_tf(tf, results, sel, tag_of, led, events, syms, now, tfs=("240", "60"
         except Exception as ex:
             print("[WARN] status strategi", ex)
         # urut prioritas: jumlah label terbukti dulu, lalu PF jalur. Sinyal paling bagus paling atas
-        kartu_rb.sort(key=lambda z: z[0], reverse=True)
-        ring_rb.sort(key=lambda z: z[6], reverse=True)
+        import qse_elit as QE_p
+        kartu_rb.sort(key=lambda z: (QE_p.rank(z[1]), z[0]), reverse=True)          # QC 157: LAPIS 1 dulu, lalu 2, 3, PANTAU
+        ring_rb.sort(key=lambda z: ((z[8] or {}).get("lapis", 0), z[6]), reverse=True)
         import qse_strat as ST_p
-        n_sembunyi = len([1 for z in kartu_rb if not ST_p.lolos_mode(z[0])])
-        kartu_rb = [z for z in kartu_rb if ST_p.lolos_mode(z[0])]
-        ring_rb = [z for z in ring_rb if ST_p.lolos_mode(z[6])]
+        n_sembunyi = len([1 for z in kartu_rb if not (ST_p.lolos_mode(z[0]) or QE_p.rank(z[1]))])
+        kartu_rb = [z for z in kartu_rb if ST_p.lolos_mode(z[0]) or QE_p.rank(z[1])]          # sinyal LAPIS tidak pernah disembunyikan
+        ring_rb = [z for z in ring_rb if ST_p.lolos_mode(z[6]) or (z[8] or {}).get("lapis", 0)]
         if n_sembunyi:
             sepi.append(f"{n_sembunyi} sinyal nilai di bawah 8 disembunyikan otomatis")
         for no_, (pr, kt) in enumerate(kartu_rb, 1):
@@ -2440,7 +2459,7 @@ def _pesan_tf(tf, results, sel, tag_of, led, events, syms, now, tfs=("240", "60"
         rows = [GARIS, (f"🏆 <b>SINYAL VALID SEKARANG ({len(ring_rb) + len(ikut)})</b>  ·  ambil dari nomor 1, semua masih valid "
                         "di harga sekarang") if ring_rb else "📋 <b>RINGKAS YANG BISA DIIKUTI</b>"]
         for no_, (sym, arah, nama, ik, lot, ket, pr, lb, lv) in enumerate(ring_rb, 1):
-            rows.append(f"{ST_m.medali(no_)} <b>{no_}. {TG.e(sym)} {arah}</b>  ·  "
+            rows.append(f"{ST_m.medali(no_)} <b>{no_}. {TG.e(sym)} {arah}</b>  ·  " + (f"{lv['lapis_t']}  ·  " if lv.get("lapis_t") else "")
                         + (f"<b>{ST_m.kelas(pr[0]).split(' (')[0]}</b>  ·  " if ST_m.kelas(pr[0]) else "") + f"{TG.e(nama)}  ·  "
                         f"{('⭐ ' + ' + '.join(lb)) if lb else 'tanpa label'}  ·  PF jalur {pr[1]:.2f}  ·  {MD.teks_kelas(lot)}")
             lvl = lv.get("blok") or _baris_level(lv)          # blok sama dengan kartu: tekan lama untuk salin, tempel setelah /entry

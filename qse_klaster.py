@@ -101,4 +101,18 @@ def baris(k, it):
         ket = "TINGGI. Uji: kelompok ini +0.16R latih, +0.38R 2025, +0.03R 2026"
     else:
         ket = "sedang"
-    return f"🧭 QIE · Skor Tren <b>{s:.0f}/100</b> ({ket})  ·  BTC 4J, kemiringan EMA 50, jarak EMA 200"
+    ps = ""
+    try:          # QC 157: QIE juga membaca arah pasar serentak (vonis pasar: BTC, USDT.D, lebar pasar, semua teknik). Kunci LAPIS ELIT
+        import qse_vonis as QV
+        import time as _t
+        d = QV._baca(); v = d.get("calon"); t0 = float(d.get("calon_t") or 0)
+        if v in ("LONG", "SHORT") and t0:
+            jm = (_t.time() - t0) / 3600
+            ps = (f"\n🌐 QIE Pasar: semua altcoin condong <b>{v}</b> sejak {jm:.0f} jam, sinyal ini "
+                  + ("<b>searah</b>" if v == it.get("arah") else "<b>melawan</b>")
+                  + (" (vonis baru, syarat ELIT)" if v == it.get("arah") and jm <= 12 else ""))
+        elif v:
+            ps = "\n🌐 QIE Pasar: pasar NETRAL, belum serentak satu arah"
+    except Exception as _ex:
+        __import__("config").diam("qse_klaster.py:pasar", _ex)
+    return f"🧭 QIE · Skor Tren <b>{s:.0f}/100</b> ({ket})  ·  BTC 4J, kemiringan EMA 50, jarak EMA 200" + ps
