@@ -48,6 +48,19 @@ BATAS = dict(
     umur_sinyal_menit=30,     # kartu lebih tua dari ini tidak di-entry
 )
 LOG_MAKS = 300
+# QC 158c profil risiko (riset/upgrade/run_v288_profil_risiko.py, saldo dari 150 USDT, uji / 12 bulan / 6 bulan, DD maks):
+#   AMAN    1% / 0.5% / 0.25%  : 412 / 231 / 192, DD 13%
+#   SEDANG  2% / 1% / 0.5%     : 914 / 325 / 232, DD 24%   (bawaan)
+#   AGRESIF 4% / 1% / 0.5%     : 2008 / 521 / 317, DD 39%  (risiko besar hanya di LAPIS 1 = sinyal paling bagus)
+#   pembanding 3%/1.5%/0.75% : 1715 / 424 / 267, DD 34%, dan 4%/2%/1%: 2810 / 522 / 295, DD 44%. Menaikkan semua lapis rata
+#   menambah DD lebih cepat dari tambahan saldo, jadi AGRESIF hanya menaikkan LAPIS 1.
+PROFIL = {"AMAN": {1: 1.0, 2: 0.5, 3: 0.25, "maks": 1.5, "nama": "🛡 AMAN (low risk)"},
+          "SEDANG": {1: 2.0, 2: 1.0, 3: 0.5, "maks": 3.0, "nama": "⚖️ SEDANG (medium risk)"},
+          "AGRESIF": {1: 4.0, 2: 1.0, 3: 0.5, "maks": 5.0, "nama": "🔥 AGRESIF (high risk di sinyal terbaik)"}}
+
+
+def profil(a):
+    return PROFIL.get(str(a.get("profil") or "SEDANG").upper(), PROFIL["SEDANG"])
 
 
 class BybitError(Exception):
@@ -164,26 +177,28 @@ class Klien:
 
     # --- data akun ---
     def ekuitas(self):
-        """(ekuitas USDT, saldo bisa dipakai). Akun UTA dulu, lalu akun klasik."""
-        for jenis in ("UNIFIED", "CONTRACT"):
+        """(ekuitas USDT, saldo bisa dipakai). Akun UTA dulu, akun klasik hanya kalau UTA ditolak.
+        QC 158b: akun UTA tanpa baris koin USDT (kasus Adli) dulu jatuh ke akun klasik dan muncul error 10001."""
+        try:
+            res = self.panggil("GET", "/v5/account/wallet-balance", {"accountType": "UNIFIED"})
+            jenis = "UNIFIED"
+        except BybitError as ex_uta:
             try:
-                res = self.panggil("GET", "/v5/account/wallet-balance", {"accountType": jenis})
-            except BybitError as ex:
-                if jenis == "UNIFIED":
-                    continue
-                raise ex
-            for akun in res.get("list") or []:
-                for c in akun.get("coin") or []:
-                    if c.get("coin") == "USDT":
-                        eq = float(c.get("equity") or c.get("walletBalance") or 0)
-                        av = c.get("availableToWithdraw") or c.get("walletBalance") or 0
-                        try:
-                            av = float(av) if av != "" else eq
-                        except ValueError:
-                            av = eq
-                        if jenis == "UNIFIED" and akun.get("totalAvailableBalance") not in (None, ""):
-                            av = float(akun["totalAvailableBalance"])
-                        return eq, av
+                res = self.panggil("GET", "/v5/account/wallet-balance", {"accountType": "CONTRACT"})
+                jenis = "CONTRACT"
+            except BybitError:
+                raise ex_uta
+        for akun in res.get("list") or []:
+            usdt = next((c for c in akun.get("coin") or [] if c.get("coin") == "USDT"), None)
+            ang = lambda v: float(v) if v not in (None, "") else 0.0
+            if jenis == "UNIFIED":
+                eq = ang(usdt.get("equity")) if usdt else ang(akun.get("totalEquity"))
+                av = ang(akun.get("totalAvailableBalance")) if akun.get("totalAvailableBalance") not in (None, "") else eq
+                return eq, min(av, eq) if eq > 0 else av
+            if usdt:
+                eq = ang(usdt.get("equity") or usdt.get("walletBalance"))
+                av = ang(usdt.get("availableToWithdraw")) or eq
+                return eq, av
         return 0.0, 0.0
 
     def posisi(self, sym=None):
@@ -322,10 +337,18 @@ def rencana(a, s, px, eq, info):
     jarak = abs(px - s["sl"])
     if jarak / px < 0.003:
         return None, "SL terlalu dekat (di bawah 0.3%)"
-    modal = min(float(a.get("modal") or 0), eq) if eq > 0 else float(a.get("modal") or 0)
+    cap = float(a.get("modal") or 0)          # QC 158b: 0 = ikut saldo Bybit (dibaca robot), angka = batas atas modal bot
+    modal = (min(cap, eq) if cap > 0 else eq) if eq > 0 else cap
     if modal < 5:
-        return None, "modal bot di bawah 5 USDT, isi /auto modal"
-    rp = min(s["lot"] * BATAS["risiko_per_lot"], BATAS["risiko_maks"])
+        return None, "modal bot di bawah 5 USDT (saldo Bybit atau batas modal terlalu kecil)"
+    pf = profil(a)
+    try:          # pengali kartu (koin andalan x1.25, pasangan wangi x1.5, breakout x1.25) dari lot kartu dibanding lot dasar lapisnya
+        import qse_elit as QE
+        dasar = {1: QE.LOT_ELIT, 2: QE.LOT_LAPIS2, 3: QE.LOT_LAPIS3}[s.get("lapis", 1)]
+        kali = max(1.0, float(s["lot"]) / dasar) if dasar else 1.0
+    except Exception:
+        kali = 1.0
+    rp = min(pf[s.get("lapis", 1)] * kali, pf["maks"])
     pk = max(float(a.get("puncak") or 0), eq)
     if pk > 0 and eq > 0 and (1 - eq / pk) * 100 > BATAS["rem_dd"]:
         rp *= 0.5
@@ -658,7 +681,9 @@ def _ringkas(uid, a):
     mode = "🟢 LIVE (order sungguhan)" if a.get("live") else "🧪 SIMULASI (tanpa order)"
     st = "nyala" if a.get("aktif") and not a.get("pause") else "pause" if a.get("pause") else "mati"
     rows = [f"🤖 <b>AUTO ENTRY · {_nama(uid)}</b>", f"Status: <b>{st}</b> · Mode: {mode}",
-            f"Modal bot: <b>{float(a.get('modal') or 0):g} USDT</b> · Leverage maks: <b>{a.get('lev')}x</b>",
+            ("Modal bot: <b>ikut saldo Bybit</b> (dibaca otomatis)" if float(a.get("modal") or 0) <= 0 else
+             f"Modal bot: <b>{float(a.get('modal') or 0):g} USDT</b> (batas atas, saldo Bybit lebih kecil = pakai saldo)")
+            + f" · Leverage maks: <b>{a.get('lev')}x</b>",
             f"Kunci API: {'✅ terbaca' if kunci(uid) else '❌ belum ada (isi .env di VPS: BYBIT_KEY_' + str(uid) + ' dan BYBIT_SECRET_' + str(uid) + ')'}"]
     if kunci(uid):
         try:
@@ -671,9 +696,11 @@ def _ringkas(uid, a):
         except BybitError as ex:
             rows.append(f"Saldo Bybit: gagal dibaca ({ex.kode}: {ex.pesan})")
     rows.append(f"Posisi otomatis: {len(a.get('posisi', {}))}/{BATAS['maks_posisi']}")
-    rows.append("Yang di-entry: hanya kartu 💎 LAPIS 1 (risiko 2%), 🔷 LAPIS 2 (1%), 🟢 LAPIS 3 (0.5%). Pengaman: rugi harian "
+    pf = profil(a)
+    rows.append(f"Profil risiko: <b>{pf['nama']}</b>. Yang di-entry hanya kartu 💎 LAPIS 1 (risiko {pf[1]:g}%), 🔷 LAPIS 2 ({pf[2]:g}%), "
+                f"🟢 LAPIS 3 ({pf[3]:g}%). Pengaman: rugi harian "
                 f"{BATAS['rugi_harian']:g}%, rem drawdown {BATAS['rem_dd']:g}%, order LIMIT IOC maks slippage {BATAS['slip_maks']:g}%.")
-    rows.append("Perintah: /auto modal 100, /auto lev 10, /auto on, /auto pause, /auto stop, /auto live, /auto coba, /auto riwayat 10")
+    rows.append("Atur lewat tombol di bawah pesan ini, atau menu 🤖 Auto Entry.")
     return "\n".join(rows)
 
 
@@ -693,13 +720,16 @@ def perintah(uid, args):
     now = time.time()
     if sub in ("", "STATUS", "SALDO"):
         return _ringkas(uid, _akun(_baca(), uid))
+    if sub == "MODAL" and len(args) > 1 and args[1] in ("SALDO", "OTOMATIS", "AUTO", "BYBIT"):
+        ubah(lambda d: _akun(d, uid).update(konfirm=dict(aksi="MODAL", nilai=0.0, t=now)))
+        return "Modal bot ikut SELURUH saldo USDT Bybit kamu (risiko 2%, 1%, 0.5% dihitung dari saldo itu)? Tekan ✅ Ya dalam 30 detik."
     if sub == "MODAL":
         if angka is None or angka < 0 or angka > 1e7:
             return "Format: /auto modal 100 (USDT yang boleh dipakai bot, bot tidak memakai lebih dari ini)."
         a = _akun(_baca(), uid)
-        if angka > float(a.get("modal") or 0):
+        if angka > float(a.get("modal") or 0) and float(a.get("modal") or 0) > 0:
             ubah(lambda d: _akun(d, uid).update(konfirm=dict(aksi="MODAL", nilai=angka, t=now)))
-            return f"Naikkan modal bot ke {angka:g} USDT? Ketik /auto ya dalam 30 detik."
+            return f"Naikkan modal bot ke {angka:g} USDT? Tekan ✅ Ya (atau ketik /auto ya) dalam 30 detik."
         ubah(lambda d: (_akun(d, uid).update(modal=angka), _catat(_akun(d, uid), f"modal {angka:g}")))
         return f"✅ Modal bot sekarang {angka:g} USDT."
     if sub in ("LEV", "LEVERAGE"):
@@ -708,26 +738,26 @@ def perintah(uid, args):
         a = _akun(_baca(), uid)
         if angka > float(a.get("lev") or 0):
             ubah(lambda d: _akun(d, uid).update(konfirm=dict(aksi="LEV", nilai=int(angka), t=now)))
-            return f"Naikkan leverage maksimal ke {int(angka)}x? Ketik /auto ya dalam 30 detik."
+            return f"Naikkan leverage maksimal ke {int(angka)}x? Tekan ✅ Ya (atau ketik /auto ya) dalam 30 detik."
         ubah(lambda d: (_akun(d, uid).update(lev=int(angka)), _catat(_akun(d, uid), f"lev {int(angka)}")))
         return f"✅ Leverage maksimal sekarang {int(angka)}x."
     if sub in ("ON", "START", "NYALA"):
         ubah(lambda d: (_akun(d, uid).update(aktif=True, pause=False), _catat(_akun(d, uid), "on")))
         a = _akun(_baca(), uid)
         return ("✅ Auto entry NYALA dalam mode " + ("🟢 LIVE." if a.get("live") else "🧪 SIMULASI (tanpa order). Pantau beberapa hari, lalu /auto live.")
-                + ("" if float(a.get("modal") or 0) >= 5 else "\n⚠️ Modal bot belum diisi: /auto modal 100"))
+                + ("" if kunci(uid) or float(a.get("modal") or 0) >= 5 else "\n⚠️ Kunci API belum terbaca, simulasi memakai batas modal: isi /auto modal 40"))
     if sub == "PAUSE":
         ubah(lambda d: (_akun(d, uid).update(pause=True), _catat(_akun(d, uid), "pause")))
         return "⏸ Auto entry PAUSE: tidak membuka posisi baru. Posisi yang jalan tetap dikawal."
     if sub in ("STOP", "OFF"):
         ubah(lambda d: _akun(d, uid).update(konfirm=dict(aksi="STOP", t=now)))
-        return "Tutup SEMUA posisi otomatis di Bybit lalu matikan bot? Ketik /auto ya dalam 30 detik."
+        return "Tutup SEMUA posisi otomatis di Bybit lalu matikan bot? Tekan ✅ Ya (atau ketik /auto ya) dalam 30 detik."
     if sub == "LIVE":
         if not kunci(uid):
             return f"Kunci API belum ada. Isi .env di VPS: BYBIT_KEY_{uid}=... dan BYBIT_SECRET_{uid}=..., lalu restart listener."
         ubah(lambda d: _akun(d, uid).update(konfirm=dict(aksi="LIVE", t=now)))
         return ("⚠️ Mode LIVE memakai uang sungguhan di Bybit. Kartu LAPIS akan langsung di-entry dengan SL di Bybit. "
-                "Ketik /auto ya dalam 30 detik untuk menyalakan.")
+                "Tekan ✅ Ya (atau ketik /auto ya) dalam 30 detik untuk menyalakan.")
     if sub in ("COBA", "SIMULASI", "DRY"):
         ubah(lambda d: (_akun(d, uid).update(live=False), _catat(_akun(d, uid), "simulasi")))
         return "🧪 Mode SIMULASI: tidak ada order baru. Posisi yang sudah terbuka tidak dikawal otomatis lagi, kawal manual di Bybit."
@@ -739,15 +769,29 @@ def perintah(uid, args):
         ubah(lambda d: _akun(d, uid).pop("konfirm", None))
         if kf["aksi"] == "MODAL":
             ubah(lambda d: (_akun(d, uid).update(modal=kf["nilai"]), _catat(_akun(d, uid), f"modal {kf['nilai']:g}")))
-            return f"✅ Modal bot sekarang {kf['nilai']:g} USDT."
+            return ("✅ Modal bot sekarang ikut saldo Bybit." if not kf["nilai"] else f"✅ Modal bot sekarang {kf['nilai']:g} USDT.")
         if kf["aksi"] == "LEV":
             ubah(lambda d: (_akun(d, uid).update(lev=kf["nilai"]), _catat(_akun(d, uid), f"lev {kf['nilai']}")))
             return f"✅ Leverage maksimal sekarang {kf['nilai']}x."
+        if kf["aksi"] == "PROFIL":
+            ubah(lambda d: (_akun(d, uid).update(profil=kf["nilai"]), _catat(_akun(d, uid), f"profil {kf['nilai']}")))
+            return f"✅ Profil risiko sekarang {PROFIL[kf['nilai']]['nama']}."
         if kf["aksi"] == "LIVE":
             ubah(lambda d: (_akun(d, uid).update(live=True), _catat(_akun(d, uid), "LIVE")))
             return "🟢 Mode LIVE aktif. Pastikan /auto on dan /auto modal sudah benar."
         if kf["aksi"] == "STOP":
             return _stop(uid)
+    if sub in ("RISIKO", "PROFIL"):
+        pil = args[1] if len(args) > 1 else ""
+        pil = {"LOW": "AMAN", "MEDIUM": "SEDANG", "HIGH": "AGRESIF", "TINGGI": "AGRESIF", "RENDAH": "AMAN"}.get(pil, pil)
+        if pil not in PROFIL:
+            return "Pilih: /auto risiko aman, /auto risiko sedang, atau /auto risiko agresif."
+        if pil == "AGRESIF":
+            ubah(lambda d: _akun(d, uid).update(konfirm=dict(aksi="PROFIL", nilai=pil, t=now)))
+            return ("🔥 AGRESIF: LAPIS 1 risiko 4% per trade (LAPIS 2 1%, LAPIS 3 0.5%). Uji: saldo dari 150 jadi 2008 (sedang 914), "
+                    "tapi turun terdalam 39% (sedang 24%). Tekan ✅ Ya dalam 30 detik.")
+        ubah(lambda d: (_akun(d, uid).update(profil=pil), _catat(_akun(d, uid), f"profil {pil}")))
+        return f"✅ Profil risiko sekarang {PROFIL[pil]['nama']}."
     if sub == "RIWAYAT":
         return riwayat(uid, int(angka or 10))
     return _ringkas(uid, _akun(_baca(), uid))

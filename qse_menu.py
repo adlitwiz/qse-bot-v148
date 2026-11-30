@@ -11,20 +11,21 @@ import requests
 from config import STATE_DIR
 
 PATH = os.path.join(STATE_DIR, "menu.json")
-VERSI = 12                 # QC 133 menu selalu tampil di laptop. naikkan kalau tata letak berubah, keyboard dikirim ulang sekali otomatis
+VERSI = 13                 # QC 133 menu selalu tampil di laptop. naikkan kalau tata letak berubah, keyboard dikirim ulang sekali otomatis
 
 UTAMA = [["📊 Status", "📝 Entry", "📡 Sinyal 4J"],          # QC 107: yang dipakai tiap hari tampil di depan, sekali tekan
          ["🎯 Kelola Posisi", "🧭 Arah Pasar", "₿ Cek BTC"],
          ["🐙 Otak Gurita", "🧩 Jalur Sinyal", "🔎 Cek Koin"],
          ["🧭 Himbauan BTC", "🔬 Otopsi Rugi", "💼 Modal"],
          ["🌐 Spot dan CFD", "📈 Laporan", "📰 Berita"],
-         ["🪰 Lalat Abdul", "😴 Mode Tidur", "📚 Menu Lain"]]
+         ["🪰 Lalat Abdul", "😴 Mode Tidur", "📚 Menu Lain"],
+         ["🤖 Auto Entry"]]          # QC 158b: baris sendiri supaya tiap baris tetap maks 3 tombol
 # label -> perintah. None = buka sub menu inline. Alarm dan Info tidak lagi di menu bawah (ada di Menu Lain), labelnya tetap dikenali.
 LABEL = {"📊 Status": "/status", "📡 Sinyal 4J": "/sinyal4j", "₿ Cek BTC": "/cek BTC", "💼 Modal": None, "📝 Entry": None,
          "🎯 Kelola Posisi": None, "🔔 Alarm": None, "🧩 Jalur Sinyal": None, "🔎 Cek Koin": None,
          "📰 Berita": "/berita", "📈 Laporan": None, "🪰 Lalat Abdul": "/lalat", "🐙 Otak Gurita": "/gurita", "😴 Mode Tidur": "/tidur", "❓ Info": "/bantuan",
          "🌐 Spot dan CFD": None, "📚 Menu Lain": None,
-         "🧭 Arah Pasar": "/pasar", "🧭 Himbauan BTC": "/himbauan", "🔬 Otopsi Rugi": "/otopsi"}
+         "🧭 Arah Pasar": "/pasar", "🤖 Auto Entry": "/auto", "🧭 Himbauan BTC": "/himbauan", "🔬 Otopsi Rugi": "/otopsi"}
 # label lama v150 awal, tetap dikenali kalau keyboard lama masih tampil
 LAMA = {"🧠 Otak Lalat": "🪰 Lalat Abdul", "🪰 Otak Lalat": "🪰 Lalat Abdul", "Cek BTC": "₿ Cek BTC", "📚 Semua Fitur": "📚 Menu Lain"}
 
@@ -67,6 +68,7 @@ SUB = {
 
 TANYA = {
     "/entry": "Tempel blok sinyal dari kartu robot (Entry, SL, TP1, TP2), lalu kirim.",
+    "/auto modal": "ketik batas modal bot dalam USDT, contoh: 40. Ketik SALDO supaya modal ikut seluruh saldo Bybit.",
     "/entry LONG MARKET": "Ketik nama koin, contoh: SOL",
     "/entry SHORT MARKET": "Ketik nama koin, contoh: SOL",
     "/entry LONG LIMIT": "Ketik koin dan harga limit, contoh: SOL 150.2",
@@ -374,6 +376,12 @@ def tombol_untuk(cmd, args, isi, uid=None, nama=""):
         extra = [[("🔄 Pindai ulang", f"c:{cmd}"), ("📝 Catat entry", "m:📝 Entry")], [("🪰 Pilihan lalat", "c:/lalat"), ("📊 Status", "c:/status")]]
     elif cmd in ("/cek", "/cekdetail", "/arah") and k:
         extra = [[("🔄 Segarkan", f"c:/cek {k}"), ("🧐 Detail", f"c:/cekdetail {k}")], [("🧭 Arah", f"c:/arah {k}"), ("📡 Sinyal 4J", "c:/sinyal4j")]]
+    elif cmd in ("/auto", "/otomatis"):          # QC 158b: semua pengaturan auto entry lewat tombol, tanpa ketik
+        extra = [[("▶️ Nyalakan", "c:/auto on"), ("⏸ Pause", "c:/auto pause"), ("⏹ Stop", "c:/auto stop")],
+                 [("🛡 Low risk", "c:/auto risiko aman"), ("⚖️ Medium", "c:/auto risiko sedang"), ("🔥 High risk", "c:/auto risiko agresif")],
+                 [("⚙️ Lev 5x", "c:/auto lev 5"), ("⚙️ Lev 10x", "c:/auto lev 10"), ("⚙️ Lev 20x", "c:/auto lev 20")],
+                 [("🧪 Simulasi", "c:/auto coba"), ("🟢 Live (uang asli)", "c:/auto live")],
+                 [("✅ Ya, konfirmasi", "c:/auto ya"), ("📜 Riwayat", "c:/auto riwayat 10"), ("🔄 Segarkan", "c:/auto")]]
     elif cmd == "/modal":
         extra = _modal_rows()
     elif cmd in ("/berita", "/kabar", "/viral", "/news"):
