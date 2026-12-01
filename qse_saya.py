@@ -5400,6 +5400,7 @@ def sinyal_jalur(jam=False, hanya_lapis=False):
         except Exception as ex:
             print("[WARN] batas searah", ex)
     kartu = []
+    tel_ = []             # QC 171: calon TELAT PULLBACK (sinyal 1-2 candle lalu yang masih valid)
     batal_ = []           # QC 72: sinyal yang dibatalkan karena struktur berubah atau kapok
     dipakai = []          # sinyal yang sudah kamu pakai dan keluar rugi atau impas: tidak ditawarkan lagi
     for k, nama, items in sumber:
@@ -5550,6 +5551,8 @@ def sinyal_jalur(jam=False, hanya_lapis=False):
             jn_ = f", kejenuhan lawan {tl_['jenuh']:.0f}%" if tl_ and tl_["jenuh"] >= 50 else ""
             id_ = (f"🏷 Teknik: <b>{nama}</b>  ·  {kls_}  ·  Struktur: ✅ valid searah"
                    + (" (sinyal candle ini)" if baru else f" (candle terakhir tanpa pola lawan, tanpa CHoCH lawan{jn_})") + f"\n🧭 Keputusan: <b>{kpt_}</b>")
+            if jam and not baru and d is not None and 1 <= umur <= 2.5:
+                tel_.append((k, it, px, d))          # QC 171 calon TELAT PULLBACK
             kartu.append((ST.prioritas(k, it), (ju_, searah), "".join(z + "\n" for z in jg_)
                          + f"{'🟢' if L else '🔴'} <b>{it['sym']} {it['arah']}</b>  ·  {nama} TF 4J  ·  MARKET\n" + id_ + "\n"
                          + (skor_t + "\n" if skor_t else "") + f"ℹ️ {ket}\n"
@@ -5604,6 +5607,18 @@ def sinyal_jalur(jam=False, hanya_lapis=False):
     kartu.sort(key=lambda z: (rk_(z[2]), z[1], z[0]), reverse=True)          # LAPIS dulu, jagoan sejati, searah BTC, label, PF jalur
     n_sem = len([1 for z in kartu if not (ST.lolos_mode(z[0]) or z[1][0] or rk_(z[2]))])
     kartu = [z for z in kartu if ST.lolos_mode(z[0]) or z[1][0] or rk_(z[2])]          # QC 63: jagoan sejati lolos, QC 157: LAPIS lolos
+    if jam and tel_ and time.gmtime().tm_hour % 4 == 0:          # QC 171 TELAT PULLBACK, dicek di jam pertama sesudah candle 4J tutup seperti uji
+        try:
+            import qse_auto as AU_t
+            import qse_skor as SKR_t
+            if AU_t.pengguna_auto():
+                for k_, it_, px_, g_ in tel_:
+                    s_, _kl, _b = SKR_t.skor(k_, it_)
+                    m72_ = (SKR_t.M72_TERAKHIR.get((it_["sym"], it_["arah"])) or (0, None))[1]
+                    if AU_t.telat_cocok(s_, g_, m72_):
+                        AU_t.telat(it_["sym"], it_["arah"], px_, float(it_.get("sl0", it_["sl"])), k_)
+        except Exception as _ex:
+            __import__("config").diam("qse_saya.py:telat", _ex)
     if jam:          # QC 169 (pilihan user): sinyal yang sekarang LAPIS di daftar per jam ikut auto entry sebagai SUSULAN (lot x0.5)
         try:
             import qse_auto as AU_s

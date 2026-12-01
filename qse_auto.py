@@ -40,7 +40,9 @@ BATAS = dict(
     risiko_maks=3.0,          # % modal maksimum satu posisi walau lot kartu lebih besar (andalan, wangi, breakout)
     maks_posisi=6,            # run_v267/v287: 6 slot lebih baik dari 3
     iq_maks=9.0,
-    susul_kali=0.5,           # QC 169: pengali risiko entry susulan (sinyal PANTAU yang berubah jadi LAPIS di daftar per jam)              # QC 166: risiko maksimum satu posisi setelah pengali OTAK IQ x1.5
+    susul_kali=0.5,
+    slot_telat=2,             # QC 171: slot khusus TELAT PULLBACK (run_v323)
+    telat_maks=2.0,           # QC 171: risiko maksimum TELAT PULLBACK (diuji 2%)           # QC 169: pengali risiko entry susulan (sinyal PANTAU yang berubah jadi LAPIS di daftar per jam)              # QC 166: risiko maksimum satu posisi setelah pengali OTAK IQ x1.5
     slot_atas=2,              # QC 161 run_v297: +2 slot khusus 👑 LEGEND dan 🏎 IMORTAL saat 6 slot penuh (12 bulan 583 jadi 636, DD 29% jadi 31%)
     rugi_harian=8.0,          # % ekuitas awal hari (WIB). Pengaman bencana: tidak membuka posisi baru sampai besok
     rem_dd=25.0,              # % drawdown dari puncak: risiko separuh (pengaman bencana)
@@ -364,9 +366,11 @@ def rencana(a, s, px, eq, info):
     if rp <= 0 or (pf.get("hanya_imortal") and not s.get("imortal")):
         return None, "profil 🏎 IMORTAL hanya entry kartu IMORTAL LAMBO"
     pk = max(float(a.get("puncak") or 0), eq)
+    if s.get("telat"):          # QC 171 TELAT PULLBACK: risiko LAPIS 1 profil, paling besar 2% seperti uji v323, tanpa pengali IQ
+        rp = min(pf[1], BATAS["telat_maks"])
     if s.get("susulan"):          # QC 169: entry susulan PANTAU jadi LAPIS, belum teruji, lot setengah
         rp *= BATAS["susul_kali"]
-    iq_nm, iq_k = iq_lot(s)
+    iq_nm, iq_k = iq_lot(s) if not s.get("telat") else ("", 1.0)
     if iq_k != 1.0:          # QC 166 OTAK IQ (run_v310): x1.5 peluang menang tinggi, x0.5 rendah, jumlah sinyal sama
         rp = min(rp * iq_k, BATAS["iq_maks"])
     if pk > 0 and eq > 0 and (1 - eq / pk) * 100 > BATAS["rem_dd"]:
@@ -427,7 +431,11 @@ def _boleh_buka(a, s, now):
         return "bot di-pause"
     atas = bool(s.get("legend") or s.get("imortal"))
     batas_ = BATAS["maks_posisi"] + (BATAS["slot_atas"] if atas else 0)
-    if len(a.get("posisi", {})) >= batas_:
+    n_tel = sum(1 for p in a.get("posisi", {}).values() if p.get("telat"))
+    if s.get("telat"):          # QC 171 TELAT PULLBACK: slot sendiri, tidak merebut slot LAPIS
+        if n_tel >= BATAS["slot_telat"]:
+            return f"slot TELAT PULLBACK sudah {BATAS['slot_telat']}"
+    elif len(a.get("posisi", {})) - n_tel >= batas_:
         return (f"sudah {batas_} posisi otomatis (termasuk {BATAS['slot_atas']} slot cadangan LEGEND dan IMORTAL)" if atas
                 else f"sudah {BATAS['maks_posisi']} posisi otomatis. 2 slot sisa dicadangkan untuk 👑 LEGEND dan 🏎 IMORTAL")
     if any(p["sym"] == s["sym"] for p in a.get("posisi", {}).values()):
@@ -496,6 +504,41 @@ def sinyal(teks, t_kartu=None, klien=None, susulan=False):
     return out
 
 
+def telat_cocok(skor, geser, m72):
+    """QC 171 TELAT PULLBACK (riset/upgrade/run_v321-v323). Sinyal 1-2 candle 4J lalu, masih valid di harga sekarang, skor dihitung
+    ulang sekarang >= 70, harga turun dari entry sinyal lebih dari 0.2R (dip), dan koin bergerak melawan sinyal 72 jam terakhir.
+    PF 2.03 / 2.95 / 3.65 / 2.07 (latih, uji, 12 bln, 6 bln), n 131 / 80 / 47 / 22. Dipilih dari 13.500 kombinasi, 11 lolos 4 periode."""
+    return skor is not None and skor >= 70 and geser is not None and geser < -0.2 and m72 is not None and m72 < 0
+
+
+def telat(sym, arah, px, sl, jalur, now=None):
+    """QC 171: entry TELAT PULLBACK untuk tiap akun auto. Slot sendiri 2, risiko LAPIS 1 profil maks 2%. Dilewati tanpa pesan grup.
+    Uji saldo MEDIUM dari 150 (6+2 slot LAPIS + 2 slot TELAT, risiko 2%): latih 3,87jt ke 4,64jt, uji 6188 ke 8799, 12 bln 534 ke 698,
+    6 bln 370 ke 388. DD 22/41/41/28 ke 25/34/34/28. Saklar QSE_AUTO_TELAT=0."""
+    if os.environ.get("QSE_AUTO_TELAT", "1") == "0":
+        return []
+    now = now or time.time()
+    d = 1 if arah == "LONG" else -1
+    r = abs(px - sl)
+    if r <= 0 or (px - sl) * d <= 0:
+        return []
+    s = dict(sym=sym, arah=arah, lapis=1, telat=True, lot=1.0, entry=px, sl=sl, tps=None if jalur == "ema_short" else px + d * 0.5 * r,
+             a=None, b=None, iq_nilai=None)
+    out = []
+    for uid in pengguna_auto():
+        try:
+            if profil(_akun(_baca(), uid)).get("hanya_imortal"):
+                continue
+            x = _entry_satu(uid, s, now)
+            if x and "dilewati" not in x:
+                out.append(x)
+        except Exception as ex:
+            __import__("config").diam("qse_auto.py:telat", ex)
+    for x in out:
+        _kirim(x)
+    return out
+
+
 def _catat_diam(teks, t_kartu=None):
     """QC 168: kartu sinyal yang sampai ke auto tapi tidak diambil (bukan LAPIS, atau level tidak terbaca) dicatat di Riwayat
     supaya alasan tidak ada entry selalu kelihatan. Sekali per koin, arah, dan candle 4J. Tanpa pesan grup."""
@@ -536,6 +579,8 @@ def _entry_satu(uid, s, now, klien=None):
                                          "sinyal balik arah seperti ini sering terombang-ambing (uji PF 0.24-0.38)" if balik_rugi(uid, s, now) else None)
     nm = _nama(uid)
     lp = "👑 LEGEND" if s.get("legend") else "🏎 IMORTAL LAMBO" if s.get("imortal") else {1: "💎 LAPIS 1", 2: "🔷 LAPIS 2", 3: "🟢 LAPIS 3"}[s["lapis"]]
+    if s.get("telat"):
+        lp = "🪝 TELAT PULLBACK"
     if s.get("susulan"):
         lp += " SUSULAN (dulu PANTAU, lot x0.5)"
     if alasan:
@@ -629,7 +674,7 @@ def _entry_satu(uid, s, now, klien=None):
     def f4(d):
         a = _akun(d, uid)
         a["posisi"][link] = dict(sym=s["sym"], arah=s["arah"], side=side, qty0=qty, entry=avg, sl=float(sl_t), idx=idx, t=int(now),
-                                 lapis=s["lapis"], ledger=lid, tp_id=tp_id, step=info["step"], tick=info["tick"])
+                                 lapis=s["lapis"], telat=bool(s.get("telat")), ledger=lid, tp_id=tp_id, step=info["step"], tick=info["tick"])
         _catat(a, f"ENTRY {s['sym']} {s['arah']} qty {qty:g} di {avg:g}")
     ubah(f4)
     return (f"🤖 <b>AUTO ENTRY {nm}</b> ✅\n{teks_rc.replace('qty ' + _fmt(rc['qty'], info['step']), 'qty ' + _fmt(qty, info['step']))}\n"
