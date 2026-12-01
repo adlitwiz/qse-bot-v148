@@ -613,6 +613,28 @@ def modal_proteksi_cek(d, now=None, kal=None, him=None, harga=None):
 GURITA_ELIT = os.environ.get("QSE_GURITA_ELIT", "1") != "0"
 GURITA_ELIT_RISIKO = float(os.environ.get("QSE_GURITA_ELIT_RISIKO", "3.0"))
 GURITA_LAPIS2_KALI = 0.5
+# QC 169 GURITA = CERMIN AUTO (riset/upgrade/run_v318_gurita_lapis.py, hasil_v318_gurita_lapis.txt). Saldo Gurita live terus turun.
+# Simulasi yang sama dari 150 USDT: kolam lama (2+ teknik searah BTC, 1.5%, 12 slot) latih 1270 / uji 3079 / 12 bln 219 / 6 bln 266, DD 49/49/49/28%.
+# Kolam LAPIS dengan aturan auto entry MEDIUM (LEGEND 6%, IMORTAL 3%, LAPIS 1 2%, LAPIS 2 1%, LAPIS 3 0.5%, 6 slot + 2 khusus LEGEND/IMORTAL):
+# latih 3,87 jt / uji 6188 / 12 bln 534 / 6 bln 370, DD 22/41/41/28%. Menang di empat periode. Ditambah OTAK IQ (QC 167) seperti auto.
+# Buku Gurita jadi cermin kertas auto entry, jadi rapor Gurita live sekaligus menilai auto. Saklar QSE_GURITA_LAPIS=0 kembali ke aturan lama.
+GURITA_MODE_LAPIS = os.environ.get("QSE_GURITA_LAPIS", "1") != "0"
+GURITA_RISIKO_TIER = {5: 6.0, 4: 3.0, 3: 2.0, 2: 1.0, 1: 0.5}          # sama dengan qse_auto PROFIL SEDANG
+GURITA_SLOT_LAPIS, GURITA_SLOT_ATAS = 6, 2
+
+
+def gurita_tier(sym, arah, k, it, sk=None, now=None):
+    """QC 169: (tier, skor) memakai LAPIS yang sama dengan kartu dan auto entry. 5 LEGEND, 4 IMORTAL, 3 LAPIS 1, 2 LAPIS 2, 1 LAPIS 3, 0 PANTAU."""
+    import qse_elit as QE
+    lp, _al, sk = QE.lapis_sinyal(sym, arah, k, it, sk, now)
+    if not lp:
+        return 0, sk
+    t = f"<b>{sym} {arah}</b>\nSKOR SINYAL {int(sk)}/100"
+    if QE.legend(t, now):
+        return 5, sk
+    if lp == 1 and QE.imortal(t, now):
+        return 4, sk
+    return {1: 3, 2: 2, 3: 1}[lp], sk
 
 
 def gurita_lapis(sym, arah, sk, now=None):
@@ -644,7 +666,7 @@ def modal_buru(d):
     # QC 104 catatan pemeriksaan: kenapa sinyal jalur tidak jadi sinyal gurita. Tampil di menu Otak Gurita.
     dg = dict(t=now, jalur=0, segar=0, tunggal=0, libur=0, lawan_btc=0, geser=0, lolos=0, slot=len(m["buka"]))
     m["diag"] = dg
-    if len(m["buka"]) >= MODAL_SLOT or m["saldo"] <= 5:
+    if len(m["buka"]) >= (GURITA_SLOT_LAPIS + GURITA_SLOT_ATAS if GURITA_MODE_LAPIS else MODAL_SLOT) or m["saldo"] <= 5:
         dg["penuh"] = True
         return out
     bj0 = [None, False]
@@ -659,6 +681,9 @@ def modal_buru(d):
                 continue
             dg["segar"] += 1
             konf = len(it.get("combo") or []) + 1
+            if GURITA_MODE_LAPIS:          # QC 169: tanpa saringan teknik dan BTC lama, LAPIS yang menyaring (dicek di bawah)
+                calon.append((-konf, it.get("peringkat") or 999, k, it, key, it.get("btc_j") or 0.0, konf))
+                continue
             if konf < 2:          # QC 119: Ichimoku dan Order Block tanpa daftar combo, hitung dari buku lain 72 jam
                 if jj72 is None:
                     jj72 = _jejak_72j(now)
@@ -699,8 +724,25 @@ def modal_buru(d):
     except Exception as ex:
         print("[WARN] gurita diag total", ex)
     calon.sort(key=lambda z: z[:2])
+    tier_ = {}
+    if GURITA_MODE_LAPIS:          # QC 169: urut tier tertinggi dulu (LEGEND, IMORTAL, LAPIS 1, 2, 3) seperti simulasi
+        for z in calon:
+            try:
+                tier_[z[4]] = gurita_tier(z[3]["sym"], z[3]["arah"], z[2], z[3], now=now)
+            except Exception as ex:
+                __import__("config").diam("qse_gurita.py:tier", ex)
+                tier_[z[4]] = (0, None)
+        calon.sort(key=lambda z: -tier_[z[4]][0])
     for _, pr, k, it, key, bj, konf in calon:
-        if len(m["buka"]) >= MODAL_SLOT:
+        if GURITA_MODE_LAPIS:
+            tr_, sk_t = tier_.get(key, (0, None))
+            if tr_ == 0:
+                dg["bukan_elit"] = dg.get("bukan_elit", 0) + 1
+                m.get("diag_total", {})["bukan_elit"] = m.get("diag_total", {}).get("bukan_elit", 0) + 1
+                continue
+            if len(m["buka"]) >= GURITA_SLOT_LAPIS + (GURITA_SLOT_ATAS if tr_ >= 4 else 0):
+                continue
+        elif len(m["buka"]) >= MODAL_SLOT:
             break
         if it["sym"] in pakai:
             continue
@@ -716,7 +758,7 @@ def modal_buru(d):
             sk_s, sk_k, _ = SKR.skor(k, it)
         except Exception:
             sk_s, sk_k = None, 1.0
-        lapis_ = gurita_lapis(it["sym"], it["arah"], sk_s)
+        lapis_ = gurita_lapis(it["sym"], it["arah"], sk_s) if not GURITA_MODE_LAPIS else {5: 1, 4: 1, 3: 1, 2: 2, 1: 3}[tr_]
         if lapis_ == 0:          # QC 149 GURITA ELIT: hanya sinyal ELIT (skor 80+) dan LAPIS 2 (70-79), bukan koin liar, searah vonis baru
             dg["bukan_elit"] = dg.get("bukan_elit", 0) + 1
             m.get("diag_total", {})["bukan_elit"] = m.get("diag_total", {}).get("bukan_elit", 0) + 1
@@ -729,7 +771,17 @@ def modal_buru(d):
             rs_ = QV.rsi4j(it["sym"]) if it["arah"] == "LONG" else None
         except Exception:
             rs_ = None
-        if lapis_ in (1, 2):
+        if GURITA_MODE_LAPIS:
+            rp = GURITA_RISIKO_TIER[tr_]
+            nm_t = {5: "👑 LEGEND", 4: "🏎 IMORTAL LAMBO", 3: "💎 LAPIS 1", 2: "🔷 LAPIS 2", 1: "🟢 LAPIS 3"}[tr_]
+            try:          # OTAK IQ sama dengan auto entry
+                iq_n, iq_k = SKR.iq_kelas(SKR.iq_terakhir(it["sym"], it["arah"]))
+            except Exception:
+                iq_n, iq_k = "", 1.0
+            if iq_k != 1.0:
+                rp = min(rp * iq_k, 9.0)
+            rcat = f"{nm_t} skor {sk_s if sk_s is not None else sk_t}, risiko {rp:g}%" + (f", 🧠 IQ {iq_n} x{iq_k:g}" if iq_n else "")
+        elif lapis_ in (1, 2):
             rp = GURITA_ELIT_RISIKO * (1.0 if lapis_ == 1 else GURITA_LAPIS2_KALI)
             rcat = ("💎 ELIT" if lapis_ == 1 else "🔷 LAPIS 2") + f" skor {sk_s:.0f}, risiko {rp:g}%"
         else:
@@ -755,13 +807,14 @@ def modal_buru(d):
             __import__("config").diam("qse_gurita.py:lapis_t", _ex)
             lap_t = ""
         out.append(lap_t + f"🐙 <b>SINYAL GURITA MODAL: {p['sym']} {p['arah']} MARKET</b>  ·  🟦 KELAS UTAMA\n"
-                   f"⭐ {konf} teknik searah ({k}" + (f", {kawan}" if kawan else "") + f")  ·  BTC 4J {bj:+.1f}% dari EMA 50, searah\n"
+                   f"⭐ {konf} teknik searah ({k}" + (f", {kawan}" if kawan else "") + (f")  ·  BTC 4J {bj:+.1f}% dari EMA 50, searah\n" if not GURITA_MODE_LAPIS else ")  ·  dipilih LAPIS, aturan sama dengan auto entry\n")
                    + blok + "\n" + atur
                    + f"\n💼 Buku gurita {m['saldo']:.2f} USDT. Risiko {rp:.3g}% = <b>{usd:.2f} USDT</b> kalau SL kena (SL {sl_pct:.1f}% dari harga)"
                    + (f" ({rcat})" if rcat else "")
                    + f". Nilai posisi {nilai:.0f} USDT, leverage {lev}x, margin {nilai / lev:.1f} USDT"
                    + ("  ·  di bawah order minimal 5 USDT, lewati" if nilai < 5 else "")
-                   + f"\n🎯 Posisi gurita {len(m['buka'])}/{MODAL_SLOT}, satu koin satu posisi.")
+                   + f"\n🎯 Posisi gurita {len(m['buka'])}/{(GURITA_SLOT_LAPIS if GURITA_MODE_LAPIS else MODAL_SLOT)}"
+                   + (f" (+{GURITA_SLOT_ATAS} khusus LEGEND/IMORTAL)" if GURITA_MODE_LAPIS else "") + ", satu koin satu posisi.")
     return out
 
 

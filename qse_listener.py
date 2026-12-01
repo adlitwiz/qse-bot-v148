@@ -83,6 +83,23 @@ def _auto(teks):
         __import__("config").diam("qse_listener.py:auto", ex)
 
 
+def _auto_tahan(kumpul):
+    """QC 168: kartu 4J yang ditahan karena slot manual semua orang penuh tetap diteruskan ke auto entry (tanpa disiarkan).
+    Auto memakai slot, batas rugi, dan rem DD miliknya sendiri."""
+    try:
+        import qse_btcmap as BM
+        import qse_elit as QE_
+        for pr, _slot, nama, m in kumpul:
+            try:
+                rk = BM.kartu_ringkas(m, pr, nama)
+                if rk and not QE_.koin_liar(rk):
+                    _auto(QE_.olah(rk, m))
+            except Exception as ex:
+                __import__("config").diam("qse_listener.py:auto_tahan1", ex)
+    except Exception as ex:
+        __import__("config").diam("qse_listener.py:auto_tahan", ex)
+
+
 def _kirim_kartu(b_, teknik="", paksa=False):
     """QC 143: kartu sinyal terbukti bagus (NILAI 9/10 atau skor 80+) dan bukan koin liar wajib bergambar. Lainnya teks seperti dulu."""
     try:
@@ -290,6 +307,7 @@ def _tugas_berkala():
                     TG.send([f"⏸ <b>QSE v150 | {len(kumpul)} SINYAL BARU DITAHAN</b>\n"
                              + "\n".join(f"• {nm}: {x['alasan'] or 'slot penuh'}" for nm, x in st_all)
                              + "\nBegitu satu posisi selesai, robot mengirim 1 sinyal terbaik yang masih valid."])
+                    _auto_tahan(kumpul)          # QC 168: slot manual penuh tidak menahan auto entry (auto punya slot sendiri)
                     kumpul = []
             except Exception as ex:
                 print("[WARN] tahan sinyal", ex)

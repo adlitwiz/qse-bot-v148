@@ -5604,6 +5604,15 @@ def sinyal_jalur(jam=False, hanya_lapis=False):
     kartu.sort(key=lambda z: (rk_(z[2]), z[1], z[0]), reverse=True)          # LAPIS dulu, jagoan sejati, searah BTC, label, PF jalur
     n_sem = len([1 for z in kartu if not (ST.lolos_mode(z[0]) or z[1][0] or rk_(z[2]))])
     kartu = [z for z in kartu if ST.lolos_mode(z[0]) or z[1][0] or rk_(z[2])]          # QC 63: jagoan sejati lolos, QC 157: LAPIS lolos
+    if jam:          # QC 169 (pilihan user): sinyal yang sekarang LAPIS di daftar per jam ikut auto entry sebagai SUSULAN (lot x0.5)
+        try:
+            import qse_auto as AU_s
+            if AU_s.pengguna_auto() and os.environ.get("QSE_AUTO_SUSUL", "0") == "1":          # QC 170: mati bawaan (gagal uji v319)
+                for _p, _k, x_ in kartu:
+                    if rk_(x_):
+                        AU_s.sinyal(x_, time.time(), susulan=True)
+        except Exception as _ex:
+            __import__("config").diam("qse_saya.py:auto_susul", _ex)
     if hanya_lapis:          # QC 157 /elit: hanya sinyal terkuat (LAPIS 1, 2, 3) yang masih valid di harga sekarang
         kartu = [f"{ST.medali(i)} <b>ELIT {i}</b>\n{x}" for i, (p, _, x) in enumerate([z for z in kartu if rk_(z[2])], 1)]
         if not kartu:

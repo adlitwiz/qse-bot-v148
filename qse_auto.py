@@ -39,6 +39,8 @@ BATAS = dict(
     risiko_per_lot=1.0,       # % modal per 1x lot kartu: LAPIS 1 lot 2x = 2%, LAPIS 2 1x = 1%, LAPIS 3 0.5x = 0.5% (run_v287)
     risiko_maks=3.0,          # % modal maksimum satu posisi walau lot kartu lebih besar (andalan, wangi, breakout)
     maks_posisi=6,            # run_v267/v287: 6 slot lebih baik dari 3
+    iq_maks=9.0,
+    susul_kali=0.5,           # QC 169: pengali risiko entry susulan (sinyal PANTAU yang berubah jadi LAPIS di daftar per jam)              # QC 166: risiko maksimum satu posisi setelah pengali OTAK IQ x1.5
     slot_atas=2,              # QC 161 run_v297: +2 slot khusus 👑 LEGEND dan 🏎 IMORTAL saat 6 slot penuh (12 bulan 583 jadi 636, DD 29% jadi 31%)
     rugi_harian=8.0,          # % ekuitas awal hari (WIB). Pengaman bencana: tidak membuka posisi baru sampai besok
     rem_dd=25.0,              # % drawdown dari puncak: risiko separuh (pengaman bencana)
@@ -362,6 +364,11 @@ def rencana(a, s, px, eq, info):
     if rp <= 0 or (pf.get("hanya_imortal") and not s.get("imortal")):
         return None, "profil 🏎 IMORTAL hanya entry kartu IMORTAL LAMBO"
     pk = max(float(a.get("puncak") or 0), eq)
+    if s.get("susulan"):          # QC 169: entry susulan PANTAU jadi LAPIS, belum teruji, lot setengah
+        rp *= BATAS["susul_kali"]
+    iq_nm, iq_k = iq_lot(s)
+    if iq_k != 1.0:          # QC 166 OTAK IQ (run_v310): x1.5 peluang menang tinggi, x0.5 rendah, jumlah sinyal sama
+        rp = min(rp * iq_k, BATAS["iq_maks"])
     if pk > 0 and eq > 0 and (1 - eq / pk) * 100 > BATAS["rem_dd"]:
         rp *= 0.5
     risiko_usd = modal * rp / 100
@@ -374,7 +381,19 @@ def rencana(a, s, px, eq, info):
     if qty < info["qmin"] or qty * px < max(info["nmin"], 5.0):
         return None, f"ukuran terlalu kecil ({qty * px:.2f} USDT, minimal {max(info['nmin'], 5.0):g}). Naikkan /auto modal"
     lev = max(1, min(lev_user, math.ceil(qty * px / jatah_margin)))
-    return dict(qty=qty, lev=lev, risiko=qty * jarak, rp=qty * jarak / modal * 100, modal=modal, notional=qty * px), None
+    return dict(qty=qty, lev=lev, risiko=qty * jarak, rp=qty * jarak / modal * 100, modal=modal, notional=qty * px, iq=iq_nm, iq_k=iq_k), None
+
+
+def iq_lot(s):
+    """QC 166: (kelas, kali) OTAK IQ untuk sinyal kartu ini. Tanpa data IQ: ('', 1.0), lot tidak berubah."""
+    try:
+        import qse_skor as SKR
+        if s.get("iq_nilai") is not None:
+            return SKR.iq_kelas(s["iq_nilai"])
+        return SKR.iq_kelas(SKR.iq_terakhir(s["sym"], s["arah"]))
+    except Exception as ex:
+        __import__("config").diam("qse_auto.py:iq", ex)
+        return "", 1.0
 
 
 def balik_rugi(uid, s, now=None):
@@ -443,15 +462,24 @@ def pengguna_auto():
     return [u for u, a in _baca().items() if isinstance(a, dict) and a.get("aktif")]
 
 
-def sinyal(teks, t_kartu=None, klien=None):
-    """Dipanggil sesudah kartu sinyal disiarkan. Kartu LAPIS di-entry untuk tiap akun yang /auto on. Return daftar laporan."""
+def sinyal(teks, t_kartu=None, klien=None, susulan=False):
+    """Dipanggil sesudah kartu sinyal disiarkan. Kartu LAPIS di-entry untuk tiap akun yang /auto on. Return daftar laporan.
+    susulan=True (QC 169, pilihan user): sinyal di daftar per jam yang SEKARANG berlabel LAPIS (dulu PANTAU), masih valid di harga
+    sekarang. QC 170 run_v319: PF susulan 0.91 / 1.44 / 1.11 / 1.29 lawan LAPIS 5.44 / 2.35 / 1.71 / 1.93,
+    saldo turun di semua lot (x0.5, x1, x1.5). Mati bawaan, QSE_AUTO_SUSUL=1 untuk menyalakan."""
     try:
         s = baca_kartu(teks)
     except Exception as ex:
         __import__("config").diam("qse_auto.py:baca", ex)
         return []
     if not s:
+        if not susulan:
+            _catat_diam(teks, t_kartu)
         return []
+    if susulan:
+        if os.environ.get("QSE_AUTO_SUSUL", "0") != "1":          # QC 170 (run_v319): susulan GAGAL uji, mati bawaan
+            return []
+        s["susulan"] = True
     now = time.time()
     if t_kartu and now - t_kartu > BATAS["umur_sinyal_menit"] * 60:
         return []
@@ -468,6 +496,33 @@ def sinyal(teks, t_kartu=None, klien=None):
     return out
 
 
+def _catat_diam(teks, t_kartu=None):
+    """QC 168: kartu sinyal yang sampai ke auto tapi tidak diambil (bukan LAPIS, atau level tidak terbaca) dicatat di Riwayat
+    supaya alasan tidak ada entry selalu kelihatan. Sekali per koin, arah, dan candle 4J. Tanpa pesan grup."""
+    try:
+        import re
+        import qse_elit as QE
+        sym, arah = QE._sym_arah(teks)
+        if not sym or not re.search(r"Entry\s", teks):
+            return
+        alasan = "kartu LAPIS, tapi entry atau SL tidak terbaca" if QE.rank(teks) else "bukan LAPIS (PANTAU) saat kartu keluar"
+        now = t_kartu or time.time()
+        kk = f"{sym}|{arah}|{int(now // 14400)}|lihat"
+        uids = pengguna_auto()
+        if not uids:
+            return
+
+        def f0(d):
+            for uid in uids:
+                a = _akun(d, uid)
+                if kk not in a.get("kunci", []):
+                    a["kunci"] = (a.get("kunci", []) + [kk])[-200:]
+                    _catat(a, f"dilihat {sym} {arah}: {alasan}, tidak diambil")
+        ubah(f0)
+    except Exception as ex:
+        __import__("config").diam("qse_auto.py:catat_diam", ex)
+
+
 def _entry_satu(uid, s, now, klien=None):
     kk = f"{s['sym']}|{s['arah']}|{int(now // 14400)}"
     a0 = _akun(_baca(), uid)
@@ -475,14 +530,20 @@ def _entry_satu(uid, s, now, klien=None):
         return ""
     if profil(a0).get("hanya_imortal") and not s.get("imortal"):          # QC 160: profil IMORTAL diam untuk kartu lain (tanpa pesan)
         return ""
+    if s.get("susulan") and now - float((a0.get("koin_t") or {}).get(s["sym"], 0)) < 12 * 3600:
+        return ""          # QC 169: koin ini sudah pernah dibuka auto 12 jam terakhir, sinyal yang sama tidak diulang lewat susulan
     alasan = _boleh_buka(a0, s, now) or (f"koin ini baru rugi dengan arah {'SHORT' if s['arah'] == 'LONG' else 'LONG'} dalam 24 jam, "
                                          "sinyal balik arah seperti ini sering terombang-ambing (uji PF 0.24-0.38)" if balik_rugi(uid, s, now) else None)
     nm = _nama(uid)
     lp = "👑 LEGEND" if s.get("legend") else "🏎 IMORTAL LAMBO" if s.get("imortal") else {1: "💎 LAPIS 1", 2: "🔷 LAPIS 2", 3: "🟢 LAPIS 3"}[s["lapis"]]
+    if s.get("susulan"):
+        lp += " SUSULAN (dulu PANTAU, lot x0.5)"
     if alasan:
         def f0(d):
-            a = _akun(d, uid); a["kunci"] = (a["kunci"] + [kk])[-200:]; _catat(a, f"lewati {s['sym']} {s['arah']}: {alasan}")
+            a = _akun(d, uid); a["kunci"] = (a["kunci"] + [kk])[-200:]; _catat(a, f"lewati {s['sym']} {s['arah']}{' susulan' if s.get('susulan') else ''}: {alasan}")
         ubah(f0)
+        if s.get("susulan"):
+            return ""
         return f"🤖 <b>AUTO {nm}</b> · {lp} {s['sym']} {s['arah']} dilewati: {alasan}."
     live = bool(a0.get("live"))
     k = klien
@@ -499,6 +560,8 @@ def _entry_satu(uid, s, now, klien=None):
         def f1(d):
             a = _akun(d, uid); a["kunci"] = (a["kunci"] + [kk])[-200:]; _catat(a, f"lewati {s['sym']}: {alasan}")
         ubah(f1)
+        if s.get("susulan"):
+            return ""
         return f"🤖 <b>AUTO {nm}</b> · {lp} {s['sym']} {s['arah']} dilewati: {alasan}."
     if live and rc["notional"] / rc["lev"] > av * 0.95:
         return f"🤖 <b>AUTO {nm}</b> · {s['sym']} dilewati: saldo bebas Bybit {av:.2f} USDT tidak cukup untuk margin {rc['notional'] / rc['lev']:.2f}."
@@ -506,7 +569,8 @@ def _entry_satu(uid, s, now, klien=None):
     batas = px * (1 + BATAS["slip_maks"] / 100) if side == "Buy" else px * (1 - BATAS["slip_maks"] / 100)
     teks_rc = (f"{lp} <b>{s['sym']} {s['arah']}</b> qty {_fmt(rc['qty'], info['step'])} (~{rc['notional']:.1f} USDT), leverage {rc['lev']}x, "
                f"SL {_fmt_px(s['sl'], info['tick'])}, risiko {rc['risiko']:.2f} USDT ({rc['rp']:.2f}% dari modal bot {rc['modal']:.0f})"
-               + (f", TP 20% di {_fmt_px(s['tps'], info['tick'])}" if s.get("tps") else ""))
+               + (f", TP 20% di {_fmt_px(s['tps'], info['tick'])}" if s.get("tps") else "")
+               + ({"TINGGI": ". 🧠 IQ TINGGI, lot x1.5", "RENDAH": ". 🧠 IQ RENDAH, lot x0.5", "NORMAL": ". 🧠 IQ normal"}.get(rc.get("iq"), "")))
     if not live:
         def f2(d):
             a = _akun(d, uid); a["kunci"] = (a["kunci"] + [kk])[-200:]; a["koin_t"][s["sym"]] = now

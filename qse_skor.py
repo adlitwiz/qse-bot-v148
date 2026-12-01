@@ -67,6 +67,93 @@ def _rsi(c):
 
 KF_TERAKHIR = {}
 M72_TERAKHIR = {}
+IQ_TERAKHIR = {}
+_IQ = {}
+IQ_KOLOM = ("s100", "kf", "rsi_d", "m72", "de", "atrp", "slp", "bdist", "cb", "nil", "oi4", "oi24", "oi72", "oi_harga")
+_OI = {}
+
+
+def iq_model():
+    """QC 167 OTAK IQ v2 (riset/upgrade/run_v314_iq_oi.py): boosting peluang menang dari 10 angka skor + 4 ciri open interest, dilatih hanya Jul 2022-Des 2024."""
+    if not _IQ:
+        with open(os.path.join(os.path.dirname(os.path.abspath(__file__)), "qse_iq_model.json")) as f:
+            _IQ.update(json.load(f))
+    return _IQ
+
+
+def oi_ciri(sym, arah):
+    """QC 167 (run_v313/v314): ciri open interest Binance futures per jam, sama dengan riset. oi4/oi24/oi72 = perubahan OI % 4, 24, 72 jam,
+    oi_harga = oi24 x arah gerak harga 24 jam x arah sinyal. Gagal atau koin tidak ada di Binance: {} (dibaca 0 seperti saat latih).
+    Memo per koin per jam supaya API tidak dipanggil berulang. Saklar QSE_IQ_OI=0."""
+    if os.environ.get("QSE_IQ_OI", "1") == "0":
+        return {}
+    jam = int(time.time() // 3600)
+    m = _OI.get(sym)
+    if not m or m[0] != jam:
+        hasil = None
+        try:
+            import requests
+            js = requests.get("https://fapi.binance.com/futures/data/openInterestHist", params=dict(symbol=sym, period="1h", limit=80), timeout=4).json()
+            now = time.time() * 1000
+            ov = [float(r["sumOpenInterest"]) for r in sorted(js, key=lambda r: int(r["timestamp"])) if int(r["timestamp"]) <= now] if isinstance(js, list) else []
+            c = []
+            if len(ov) >= 73:
+                import bybit_fetch as B
+                df = B._raw(sym, "60", 40)
+                c = df["close"].values[(df.index.values + 3600000) <= now].astype(float) if df is not None else []
+            if len(ov) >= 73 and ov[-73] > 0 and ov[-1] > 0 and len(c) >= 25:
+                ov = ov[-73:]
+                px24 = float(c[-1] / c[-25] - 1)
+                hasil = dict(oi4=float(ov[-1] / ov[-5] - 1) * 100, oi24=(ov[-1] / ov[-25] - 1) * 100, oi72=(ov[-1] / ov[0] - 1) * 100, px24=px24)
+        except Exception as ex:
+            __import__("config").diam("qse_skor.py:oi", ex)
+        m = (jam, hasil)
+        _OI[sym] = m
+        if len(_OI) > 400:
+            for k in [k for k, v in _OI.items() if v[0] != jam]:
+                _OI.pop(k, None)
+    h = m[1]
+    if not h:
+        return {}
+    d = 1 if arah == "LONG" else -1
+    sg = (h["px24"] > 0) - (h["px24"] < 0)
+    return dict(oi4=h["oi4"], oi24=h["oi24"], oi72=h["oi72"], oi_harga=h["oi24"] * sg * d)
+
+
+def iq_nilai(x, s100, oi=None):
+    """Nilai mentah OTAK IQ dari dict ciri fitur(), skor 0-100, dan ciri OI. NaN atau tidak ada jadi 0 seperti saat latih."""
+    J = iq_model()
+    d = x.get("d") or 0.0
+    oi = oi or {}
+    v = dict(oi4=oi.get("oi4"), oi24=oi.get("oi24"), oi72=oi.get("oi72"), oi_harga=oi.get("oi_harga"), s100=s100, kf=x.get("kf"), rsi_d=(x.get("rsi") * d) if x.get("rsi") == x.get("rsi") and x.get("rsi") is not None else None,
+             m72=x.get("m72"), de=x.get("de"), atrp=x.get("atrp"), slp=x.get("slp"), bdist=x.get("bdist"), cb=x.get("cb"), nil=x.get("nil"))
+    xr = []
+    for k in J["kolom"]:
+        a = v.get(k)
+        xr.append(0.0 if a is None or a != a or abs(a) == float("inf") else float(a))
+    s = J["base"]
+    for t in J["pohon"]:
+        i = 0
+        while not t[i][6]:
+            _, f, th, _ml, kiri, kanan, _ = t[i]
+            i = kiri if xr[f] <= th else kanan
+        s += t[i][0]
+    return s
+
+
+def iq_kelas(nilai):
+    """(nama, kali lot). Ambang kuantil 30% dan 70% sinyal LAPIS latih (run_v314)."""
+    if nilai is None or os.environ.get("QSE_IQ", "1") == "0":
+        return "", 1.0
+    lo, hi = iq_model()["batas"]
+    return ("TINGGI", 1.5) if nilai >= hi else ("RENDAH", 0.5) if nilai < lo else ("NORMAL", 1.0)
+
+
+def iq_terakhir(sym, arah, maks=8 * 3600):
+    v = IQ_TERAKHIR.get((sym, arah))
+    if not v or time.time() - v[0] > maks:
+        return None
+    return v[1]
 
 
 def kf_terakhir(sym, arah, maks=8 * 3600):
@@ -140,6 +227,10 @@ def skor(k, it, **kw):
         x = fitur(k, it, **kw)
         v = prediksi([x[c] for c in model()["kolom"]])
         s = ke100(v); kl = kali_lot(s)
+        try:          # QC 166 OTAK IQ untuk lot auto entry
+            IQ_TERAKHIR[(it["sym"], it["arah"])] = (time.time(), iq_nilai(x, s, oi_ciri(it["sym"], it["arah"])))
+        except Exception as _ex:
+            __import__("config").diam("qse_skor.py:iq", _ex)
         return s, kl, baris(s, kl)
     except Exception as ex:
         print("[WARN] skor sinyal", it.get("sym"), ex)
