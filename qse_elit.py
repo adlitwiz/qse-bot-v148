@@ -13,6 +13,7 @@ Dipilih dari 45 kombinasi (risiko 1-3%, 4/6/8 slot, lapis 2 0/0.5/1x): satu-satu
 6 bulan dengan DD maksimum terendah. Saklar QSE_MODE_ELIT=0 kembali ke aturan lama."""
 import os
 import re
+import time
 
 UJI = "PF 2.77 / 2.04 / 2.41 (uji, 12 bulan, 6 bulan), drawdown 18-29% (dulu 34-44%)"
 LOT_ELIT = float(os.environ.get("QSE_LOT_ELIT", "2.0"))
@@ -189,7 +190,102 @@ def _rapikan(teks, lp, kpt):
     return "\n".join(out)
 
 
+PF_KELAS = {5: (5.50, 56), 4: (5.45, 46), 3: (1.68, 45), 2: (2.64, 41), 1: (1.46, 35), 0: (1.45, 35)}
+# QC 172 (run_v326): SATU PF per kelas untuk kartu. Periode UJI Jan 2025 - Okt 2026 (tidak dipakai memilih aturan), sesudah biaya,
+# keluar aturan live. (PF, WR %). 12 bulan: LEGEND 5.58, IMORTAL 3.15, LAPIS 1 1.50, LAPIS 2 1.47, LAPIS 3 1.23, PANTAU 1.02.
+NAMA_KELAS = {5: "👑 LEGEND", 4: "🏎 IMORTAL LAMBO", 3: "💎 LAPIS 1 ELIT", 2: "🔷 LAPIS 2", 1: "🟢 LAPIS 3", 0: "⚪ PANTAU"}
+
+
+def trade_koin(sym, n=5):
+    """QC 172: trade terakhir di koin ini dari catatan semua anggota (manual dan robot). List dict(t, arah, why, r), terbaru dulu."""
+    hasil = []
+    try:
+        import qse_saya as SY
+        for u in SY.daftar_pengguna():
+            try:
+                d = SY._baca(SY._path_uid(u))
+            except Exception:
+                continue
+            for c in d.get("closed", []):
+                if c.get("sym") == sym and c.get("result_r") is not None:
+                    hasil.append(dict(t=float(c.get("closed_ts") or 0), arah=c.get("arah"), why=c.get("why") or "", r=float(c["result_r"])))
+    except Exception as ex:
+        __import__("config").diam("qse_elit.py:trade_koin", ex)
+    hasil.sort(key=lambda z: -z["t"])
+    uniq, lihat = [], set()
+    for z in hasil:          # satu trade bisa tercatat di dua anggota: ambil sekali per waktu tutup dan arah
+        kk = (int(z["t"] // 60000), z["arah"])
+        if kk not in lihat:
+            lihat.add(kk); uniq.append(z)
+    return uniq[:n]
+
+
+def baris_trade_koin(sym):
+    tr = trade_koin(sym)
+    if not tr:
+        return f"📜 Trade terakhir {sym}: belum pernah ditrade di grup"
+    z = tr[0]
+    wkt = time.strftime("%d/%m %H:%M", time.gmtime(z["t"] / 1000 + 7 * 3600)) if z["t"] else "-"
+    s = f"📜 Trade terakhir {sym}: {wkt} WIB {z['arah']} {z['why']} {z['r']:+.2f}R"
+    if len(tr) > 1:
+        s += f"  ·  {len(tr)} trade terakhir: {sum(1 for x in tr if x['r'] > 0)} untung, total {sum(x['r'] for x in tr):+.2f}R"
+    return s
+
+
+def satu_pf(hasil, buang_baris2=True):
+    """QC 172 (permintaan user): satu kartu, satu jawaban. Di bawah judul: kelas, skor, SATU PF kelas (uji), trade terakhir koin.
+    Baris lain yang memuat PF atau skor lain dibuang supaya tidak membingungkan. Peringatan (⛔) dan kelas ringan/utama tetap."""
+    if os.environ.get("QSE_KARTU_SATU", "1") == "0" or not hasil:
+        return hasil
+    rows = hasil.split("\n")
+    tier = rank(hasil)
+    sym, arah = _sym_arah(hasil)
+    m = re.search(r"SKOR SINYAL (\d+)/100", hasil) or re.search(r"· skor (\d+)", rows[0])
+    pf, wr = PF_KELAS[tier]
+    ring = [f"🎖 Kelas: <b>{NAMA_KELAS[tier]}</b>  ·  💯 <b>SKOR SINYAL {m.group(1)}/100</b>" if m else f"🎖 Kelas: <b>{NAMA_KELAS[tier]}</b>",
+            f"📈 <b>PF {pf:.2f}</b>, menang {wr}% (kelas ini di data uji Jan 2025 - Okt 2026, sesudah biaya)"]
+    tk = re.search(r"<b>[A-Z0-9]+USDT (?:LONG|SHORT)</b>\s*·\s*([^\n·<]+)", hasil)
+    if tk and "Teknik:" not in hasil:
+        ring.insert(0, f"🏷 Teknik: <b>{tk.group(1).strip()}</b>")
+    if sym:
+        ring.append(baris_trade_koin(sym))
+    badan = rows[1:]
+    if buang_baris2 and len(rows) > 1:          # baris alasan kelas: alasan tetap, angka uji (PF lain) dibuang
+        b1 = re.sub(r"\s*(Uji PF|Uji|PF per tahun|PF)\b[^\n]*$", "", rows[1]).rstrip(" .")
+        b1 = re.sub(r"\s*\{?UJI_?\w*\}?$", "", b1)
+        badan = ([b1 + "."] if b1 else []) + rows[2:]
+    simpan = []
+    dalam_pre = False
+    for b in badan:
+        if "<pre>" in b:
+            dalam_pre = True
+        if dalam_pre:
+            simpan.append(b)
+            if "</pre>" in b:
+                dalam_pre = False
+            continue
+        if b.startswith(("⛔", "🟨", "🟦")):
+            simpan.append(b)
+            continue
+        if ("PF" in b or "SKOR SINYAL" in b or b.startswith("💯") or "Skor <b>" in b or b.startswith("📊 Koin ini di jalur")
+                or b.startswith("🏆 <b>SINYAL PRIORITAS UTAMA")):
+            continue
+        simpan.append(b)
+    return "\n".join([rows[0]] + ring + simpan)
+
+
 def olah(teks, rujukan=None, now=None):
+    hasil = _olah(teks, rujukan, now)
+    if hasil is teks or hasil == teks:
+        return hasil
+    try:
+        return satu_pf(hasil)
+    except Exception as ex:
+        __import__("config").diam("qse_elit.py:satu_pf", ex)
+        return hasil
+
+
+def _olah(teks, rujukan=None, now=None):
     """Tandai kartu sinyal dengan LAPIS di baris paling atas dan satu keputusan:
     💎 LAPIS 1 ELIT (lot 2x, x1.25 koin andalan, x1.5 pasangan wangi), 🔷 LAPIS 2 (lot 1x), ⚪ PANTAU SAJA (tanpa lot, jangan dibuka).
     rujukan = kartu lengkap untuk menilai. Bukan kartu sinyal, mode mati, atau sudah diproses: teks dikembalikan apa adanya."""
@@ -330,10 +426,16 @@ def tandai(teks, sym, arah, k=None, it=None, now=None):
     if kartu_sinyal(teks):
         return olah(teks, rujukan=ruj, now=now)
     if lp in (1, 3) and legend(ruj, now):
-        return f"👑 <b>LEGEND · SINYAL TERKUAT</b> · AMBIL lot {LOT_LEGEND:g}x · skor {sk}\n" + teks
-    kep = {1: f"💎 <b>LAPIS 1 · SINYAL ELIT</b> · AMBIL lot {LOT_ELIT:g}x", 2: f"🔷 <b>LAPIS 2</b> · AMBIL lot {LOT_LAPIS2:g}x",
-           3: f"🟢 <b>LAPIS 3</b> · AMBIL lot {LOT_LAPIS3:g}x"}.get(lp, f"⚪ <b>PANTAU SAJA</b> ({al}) · JANGAN DIBUKA")
-    return f"{kep} · skor {sk}\n" + teks
+        h_ = f"👑 <b>LEGEND · SINYAL TERKUAT</b> · AMBIL lot {LOT_LEGEND:g}x · skor {sk}\n" + teks
+    else:
+        kep = {1: f"💎 <b>LAPIS 1 · SINYAL ELIT</b> · AMBIL lot {LOT_ELIT:g}x", 2: f"🔷 <b>LAPIS 2</b> · AMBIL lot {LOT_LAPIS2:g}x",
+               3: f"🟢 <b>LAPIS 3</b> · AMBIL lot {LOT_LAPIS3:g}x"}.get(lp, f"⚪ <b>PANTAU SAJA</b> ({al}) · JANGAN DIBUKA")
+        h_ = f"{kep} · skor {sk}\n" + teks
+    try:
+        return satu_pf(h_, buang_baris2=False)
+    except Exception as ex:
+        __import__("config").diam("qse_elit.py:satu_pf2", ex)
+        return h_
 
 
 def judul_gambar(teks):
