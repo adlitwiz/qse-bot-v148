@@ -397,7 +397,8 @@ def tombol_untuk(cmd, args, isi, uid=None, nama=""):
     elif cmd in ("/auto", "/otomatis"):          # QC 158b: semua pengaturan auto entry lewat tombol, tanpa ketik
         extra = [[("▶️ Nyalakan", "c:/auto on"), ("⏸ Pause", "c:/auto pause"), ("⏹ Stop", "c:/auto stop")],
                  [("🛡 Low risk", "c:/auto risiko aman"), ("⚖️ Medium", "c:/auto risiko sedang"), ("🔥 High risk", "c:/auto risiko agresif")],
-                 [("🏎 Imortal Lambo (paling stabil)", "c:/auto risiko imortal")],
+                 [("🏎 Imortal Lambo (paling stabil)", "c:/auto risiko imortal"), ("🚐 Alphard (2 posisi besar)", "c:/auto risiko alphard")],
+                 [("🚐 Alphard + Low (sering trade)", "c:/auto risiko alphardlow")],
                  [("⚙️ Lev 5x", "c:/auto lev 5"), ("⚙️ Lev 10x", "c:/auto lev 10"), ("⚙️ Lev 20x", "c:/auto lev 20")],
                  [("🧪 Simulasi", "c:/auto coba"), ("🟢 Live (uang asli)", "c:/auto live")],
                  [("✅ Ya, konfirmasi", "c:/auto ya"), ("📜 Riwayat", "c:/auto riwayat 10"), ("🔄 Segarkan", "c:/auto")]]

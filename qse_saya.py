@@ -2862,10 +2862,36 @@ def _jalan(it, rows, iv):
 INGAT_SL_MENIT = (20, 60, 180)          # pengingat pindah SL setelah TP 20% kena: 20 menit, 1 jam, 3 jam. Berhenti setelah /slok
 
 
+def tandai_robot(uid, lid):
+    """QC 178: catatan ini dibuka auto entry. SL, TP, dan penutupan di Bybit dikerjakan robot, jadi tidak ada pengingat manual."""
+    def f(d):
+        it = d.get("open", {}).get(lid)
+        if it:
+            it["robot"] = True
+            it["sl_ok"] = True
+    lama = uid_aktif()
+    pakai(str(uid))
+    try:
+        ubah(f)
+    finally:
+        pakai(lama)
+
+
+def robot_ids():
+    """QC 178: id catatan yang dipegang auto entry (juga posisi lama sebelum penanda robot ada)."""
+    try:
+        import qse_auto as AU
+        return {str(ps.get("ledger")) for a in AU._baca().values() if isinstance(a, dict)
+                for ps in (a.get("posisi") or {}).values() if ps.get("ledger")}
+    except Exception as ex:
+        __import__("config").diam("qse_saya.py:robot_ids", ex)
+        return set()
+
+
 def sl_dikonfirmasi(it):
     """True kalau SL di Bybit sudah di entry atau untung: kamu kirim /slok KOIN, atau /modify KOIN sl entry (SL manual
-    di entry atau di sisi untung)."""
-    if it.get("sl_ok"):
+    di entry atau di sisi untung). QC 178: posisi robot selalu True (robot memindah SL di Bybit sendiri)."""
+    if it.get("sl_ok") or it.get("robot"):
         return True
     if not it.get("sl_manual"):
         return False
@@ -3030,11 +3056,16 @@ def pantau():
             except Exception as _ex:
                 __import__("config").diam("qse_saya.py:sambung", _ex)
 
+    rid = robot_ids()
+
     def f(d):
         pesan = []
         ringan = mode_ringan(d.get("closed", []))
         for k in list(d["open"].keys()):
             it = d["open"][k]
+            if str(it.get("id")) in rid and not it.get("robot"):          # QC 178: posisi robot lama tanpa penanda
+                it["robot"] = True
+                it["sl_ok"] = True
             kj = (it["sym"], it["arah"])
             if kj in peta_j and it["status"] == "TERISI":
                 pesan += _sinkron_jalur(it, peta_j[kj])
@@ -3087,6 +3118,19 @@ def pantau():
                 elif bw and "waktu" in al and "waktu2" not in al and now >= it.get("waktu_ts", now) + 4 * JAM:
                     al.append("waktu2")
                     ev.append(("WAKTU", teks_waktu_habis(it, px, now, ulang=True)))
+            if it.get("robot") and it["status"] in ("TERISI", "TP1") and px:
+                # QC 178: posisi auto entry. Aturan TUTUP (jam ke-12 rugi 0.5R+, batas waktu) dijalankan robot sendiri: catatan
+                # ditutup di harga sekarang, auto entry lalu menutup posisi di Bybit. Pesan "tutup di Bybit lalu /tutup" diganti laporan.
+                tutup_r = [x for x in ev if x[0] == "WAKTU" or (x[0] == "JAM8" and "TUTUP SEKARANG" in x[1])]
+                if tutup_r:
+                    ev = [x for x in ev if x not in tutup_r]
+                    _tutup_bagian(it, 1.0, px)
+                    it.update(status="SELESAI", why="WAKTU" if tutup_r[0][0] == "WAKTU" else "JAM12", result_r=round(_real(it), 3),
+                              exit=px, closed_ts=now)
+                    pesan.append(f"🤖 <b>{it['sym']} {it['arah']} DITUTUP ROBOT</b> ({'batas waktu' if it['why'] == 'WAKTU' else 'aturan jam ke-12, rugi 0.5R atau lebih'})\n"
+                                 f"↳ Harga {fp(px, it['tick'])}, hasil {it['result_r']:+.2f}R. Robot menutup posisi di Bybit, kamu tidak perlu apa-apa.")
+                ev = [(e_, (t_.split("\n👉")[0] + "\n🤖 Robot sudah mengubah SL di Bybit, kamu tidak perlu apa-apa.") if "👉" in t_ else t_)
+                      for e_, t_ in ev]
             ik = {"TERISI": "📥", "TP1": "💰", "TPS": "💰", "TP2": "🏆", "SL": "🛑", "BE": "⚖️", "INFO": "⚠️", "TRAIL": "📈"}
             for e, txt in ev:
                 if e in ("WAKTU", "JAM8", "TPS", "TANYA_E"):

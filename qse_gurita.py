@@ -742,6 +742,13 @@ def modal_buru(d):
                 continue
             if len(m["buka"]) >= GURITA_SLOT_LAPIS + (GURITA_SLOT_ATAS if tr_ >= 4 else 0):
                 continue
+            try:          # QC 174: sama dengan auto, sinyal melawan tren BTC 30 hari > 15% dilewati
+                import qse_auto as AU_g
+                if AU_g.lawan_btc30(it["arah"]):
+                    dg["lawan_btc30"] = dg.get("lawan_btc30", 0) + 1
+                    continue
+            except Exception as ex:
+                __import__("config").diam("qse_gurita.py:btc30", ex)
         elif len(m["buka"]) >= MODAL_SLOT:
             break
         if it["sym"] in pakai:
