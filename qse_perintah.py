@@ -14,7 +14,7 @@ LOCK_BOT = os.path.join(STATE_DIR, ".lock")
 
 
 
-VERSI_QC = "QC 178 (3 Des 2026)"
+VERSI_QC = "QC 179 (3 Des 2026)"
 
 
 def _scan_baris():
@@ -418,6 +418,9 @@ def balas(cmd, args, dari_main=False):
         return ("🩺 <b>KESEHATAN KODE</b>: " + f"{sum(n for _, n, _ in d_)} error diam di {len(d_)} tempat dalam 24 jam\n"
                 + "\n".join(f"{i + 1}. {k} {n}x: {TG.e(m[:120])}" for i, (k, n, m) in enumerate(d_[:25]))
                 + "\n\nKirim pesan ini ke Opus untuk diperbaiki.")
+    if cmd in ("/x", "/sharex"):          # QC 179 share sinyal ke X, hanya admin yang bisa mengubah
+        import qse_x as QX
+        return QX.perintah(SY.uid_aktif(), args)
     if cmd in ("/auto", "/otomatis"):          # QC 158 entry otomatis Bybit, hanya untuk akun pengirim sendiri
         import qse_auto as AU
         return AU.perintah(SY.uid_aktif(), args)

@@ -83,6 +83,15 @@ def _auto(teks):
         __import__("config").diam("qse_listener.py:auto", ex)
 
 
+def _x(teks):
+    """QC 179: kartu yang DISIARKAN ke grup dicatat untuk Share X (tanpa jaringan, pekerja X yang mengirim)."""
+    try:
+        import qse_x as QX
+        QX.kartu(teks)
+    except Exception as ex:
+        __import__("config").diam("qse_listener.py:x", ex)
+
+
 def _auto_tahan(kumpul):
     """QC 168: kartu 4J yang ditahan karena slot manual semua orang penuh tetap diteruskan ke auto entry (tanpa disiarkan).
     Auto memakai slot, batas rugi, dan rem DD miliknya sendiri."""
@@ -116,6 +125,7 @@ def _kirim_kartu(b_, teknik="", paksa=False):
         __import__("config").diam("qse_listener.py:_kirim_kartu", ex)
         ids = TG.send([b_]) or []
     _auto(b_)
+    _x(b_)
     return ids
 
 
@@ -377,6 +387,7 @@ def _tugas_berkala():
                     except Exception as ex:
                         print("[WARN] cara pasang", ex)
                     _auto(rk)          # QC 158 entry otomatis (kunci unik per koin dan candle, tidak dobel)
+                    _x(rk)
                     continue
                 try:
                     tambah = BM.baris_kartu(m, pr) if BM else []          # v150: TF, kategori, S/R, komando BTC, skor, rekam jejak
@@ -1254,6 +1265,11 @@ def _tugas_menit():
         AU.tik()
     except Exception as ex:
         __import__("config").diam("qse_listener.py:auto_tik", ex)
+    try:          # QC 179: pekerja Share X dan pantau hasil sinyal yang sudah dishare
+        import qse_x as QX
+        QX.tik()
+    except Exception as ex:
+        __import__("config").diam("qse_listener.py:x_tik", ex)
     try:
         sb = SY.siaga_berita()
         if sb:
@@ -1428,6 +1444,12 @@ def main():
                     continue
             except Exception as ex:
                 print("[WARN] ceklis dca", ex, flush=True)
+            try:          # QC 179: tombol Share X
+                import qse_x as QX
+                if cq and QX.dari_update(cq, str(fr.get("id", "")), nm_):
+                    continue
+            except Exception as ex:
+                print("[WARN] share x", ex, flush=True)
             try:          # QC 86: tombol OKE alarm gawat, atau ketik "oke"
                 import qse_gawat as QG
                 if QG.dari_update(cq, None if cq else m.get("text"), str(fr.get("id", "")), nm_):

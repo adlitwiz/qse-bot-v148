@@ -14,6 +14,9 @@ Kapan berbunyi (riset/upgrade/run_v191_gawat.py, hasil_v191_gawat.txt, siaran QC
 Cara kerja: tiap menit robot mencatat harga BTC. Kalau pemicu terpenuhi untuk posisi anggota mana pun, alarm aktif. Tiap 60 detik pesan
 lama dihapus dan pesan baru dikirim (notifikasi bunyi lagi) sampai semua pemilik posisi menekan OKE, atau seseorang menekan
 OKE SEMUA (mewakili anggota lain), atau 45 menit lewat. Ketik "oke" di grup juga diterima.
+QC 179: posisi auto entry (catatan robot) tidak masuk alarm OKE. Robot sendiri menggeser SL ke entry (posisi untung) atau
+menutup penuh (rugi lebih dari 0.5R) di catatan, lalu auto entry menyalin ke Bybit menit itu juga. Grup hanya diberi laporan.
+Saran manual "/sl KOIN harga" diganti "/modify KOIN sl entry" (/sl di bot artinya cut loss, bukan geser SL).
 Saklar: QSE_GAWAT=0 mati, QSE_GAWAT_BTC (persen, bawaan 2), QSE_GAWAT_ULANG (detik, bawaan 60), QSE_GAWAT_MAKS (menit, bawaan 45)."""
 import html
 import json
@@ -64,15 +67,73 @@ def gerak_btc(px, now=None):
     return (_BTC[-1][1] / ref[0] - 1) * 100 if ref else None
 
 
+def _robot(it, rid):
+    return bool(it.get("robot")) or str(it.get("id")) in rid
+
+
+def robot_gawat(arah_gerak, harga, now=None):
+    """QC 179: aksi gawat untuk posisi auto entry dikerjakan robot sendiri di catatan. Auto entry (tik) menyalin ke Bybit:
+    SL yang lebih aman digeser, catatan yang tutup membuat posisi Bybit ditutup Market. Return daftar baris laporan."""
+    import qse_saya as SY
+    rid = SY.robot_ids()
+    ms = int((now or time.time()) * 1000)
+    out = []
+    lama = SY.uid_aktif()
+    for uid in SY.daftar_pengguna():
+        def f(d):
+            rows = []
+            for k in list(d.get("open", {})):
+                it = d["open"][k]
+                if not _robot(it, rid) or it.get("status") not in ("TERISI", "TP1"):
+                    continue
+                L = it["arah"] == "LONG"
+                if L == (arah_gerak > 0):
+                    continue
+                px = harga.get(it["sym"])
+                fl = SY.floating(it, px) if px else None
+                if not fl:
+                    continue
+                t_ = it.get("tick") or 0.0001
+                if fl["r"] <= RUGI_TUTUP:
+                    SY._tutup_bagian(it, 1.0, px)
+                    it.update(status="SELESAI", why="GAWAT", result_r=round(SY._real(it), 3), exit=px, closed_ts=ms)
+                    try:
+                        pu = __import__("qse_modal").pnl_usdt(it)
+                        if pu is not None:
+                            it["pnl_usdt"] = round(pu, 2)
+                    except Exception as ex:
+                        __import__("config").diam("qse_gawat.py:pnl", ex)
+                    d.setdefault("closed", []).append(d["open"].pop(k))
+                    rows.append(f"🤖 <b>{it['sym']} {it['arah']}</b> rugi {fl['r']:+.2f}R: robot MENUTUP PENUH di {SY.fp(px, t_)}, "
+                                f"hasil {it['result_r']:+.2f}R. Posisi Bybit ditutup otomatis.")
+                elif fl["r"] > 0 and (it["sl"] - it["entry"]) * (1 if L else -1) < 0:
+                    it["sl"] = it["entry"]
+                    it["sl_manual"] = True
+                    it["sl_ok"] = True
+                    rows.append(f"🤖 <b>{it['sym']} {it['arah']}</b> untung {fl['r']:+.2f}R: robot MENGGESER SL ke entry "
+                                f"{SY.fp(it['entry'], t_)} di Bybit.")
+            return rows
+        try:
+            SY.pakai(str(uid))
+            out += SY.ubah(f) or []
+        except Exception as ex:
+            print("[WARN] gawat robot", uid, ex)
+        finally:
+            SY.pakai(lama)
+    return out
+
+
 def _posisi_terancam(arah_gerak, harga):
-    """Posisi untung yang melawan gerak BTC dan SL-nya belum di entry. Return {uid: (nama, [baris])}."""
+    """Posisi untung yang melawan gerak BTC dan SL-nya belum di entry. Return {uid: (nama, [baris])}.
+    QC 179: posisi robot dilewati (dikerjakan robot_gawat)."""
     import qse_saya as SY
     p = SY._peng()
+    rid = SY.robot_ids()
     out = {}
     for uid in SY.daftar_pengguna():
         try:
             for it in SY._baca(SY._path_uid(uid))["open"].values():
-                if it.get("status") not in ("TERISI", "TP1"):
+                if it.get("status") not in ("TERISI", "TP1") or _robot(it, rid):
                     continue
                 if (it["arah"] == "LONG") == (arah_gerak > 0):
                     continue          # searah gerak BTC, aman
@@ -88,7 +149,7 @@ def _posisi_terancam(arah_gerak, harga):
                              f"\n   ➡️ TUTUP PENUH sekarang di Market (/tutup {kd}). Uji: menunggu SL di sini lebih rugi")
                 elif fl["r"] > 0 and (it["sl"] - it["entry"]) * (1 if L else -1) < 0:
                     baris = (f"{'🟢' if L else '🔴'} <b>{it['sym']} {it['arah']}</b> untung {fl['r']:+.2f}R, SL masih {SY.fp(it['sl'], t_)}"
-                             f"\n   ➡️ Geser SL ke entry <b>{SY.fp(it['entry'], t_)}</b> sekarang (/sl {kd} {SY.fp(it['entry'], t_)})")
+                             f"\n   ➡️ Geser SL ke entry <b>{SY.fp(it['entry'], t_)}</b> sekarang (/modify {kd} sl entry)")
                 else:
                     continue          # untung dengan SL sudah di entry, atau rugi kecil: biarkan aturan jalur bekerja
                 nm = p["nama"].get(uid) or it.get("oleh") or ("Pemilik" if uid == str(p.get("pemilik") or "") else uid)
@@ -141,13 +202,24 @@ def cek(tickers=None, now=None):
         tickers = B.get_tickers()
     btc = (tickers.get("BTCUSDT") or {}).get("last")
     g = gerak_btc(btc, now)
-    d = _baca()
-    if d.get("aktif") or g is None or abs(g) < AMBANG:
+    if g is None or abs(g) < AMBANG:
         return None
     arah = 1 if g > 0 else -1
+    harga = {s: v.get("last") for s, v in tickers.items() if v.get("last")}
+    try:          # QC 179: posisi auto entry dikerjakan robot, tanpa OKE
+        rb = robot_gawat(arah, harga, now)
+        if rb:
+            import qse_menu as QM
+            QM._api("sendMessage", parse_mode="HTML",
+                    text=f"🚨 <b>QSE v150 | GAWAT: BTC {'NAIK' if arah > 0 else 'TURUN'} {g:+.2f}% DALAM 1 JAM</b>\n"
+                         "🤖 <b>Posisi auto entry sudah diurus robot</b>, kamu tidak perlu apa-apa:\n" + "\n".join(rb))
+    except Exception as ex:
+        __import__("config").diam("qse_gawat.py:robot", ex)
+    d = _baca()
+    if d.get("aktif"):
+        return None
     if now - float(d.get(f"akhir_{arah}", 0)) < JEDA_ARAH:
         return None
-    harga = {s: v.get("last") for s, v in tickers.items() if v.get("last")}
     siapa = _posisi_terancam(arah, harga)
     if not siapa:
         return None

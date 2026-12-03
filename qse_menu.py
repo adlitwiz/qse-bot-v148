@@ -19,13 +19,13 @@ UTAMA = [["📊 Status", "📝 Entry", "📡 Sinyal 4J"],          # QC 107: yan
          ["🧭 Himbauan BTC", "🔬 Otopsi Rugi", "💼 Modal"],
          ["🌐 Spot dan CFD", "📈 Laporan", "📰 Berita"],
          ["🪰 Lalat Abdul", "😴 Mode Tidur", "📚 Menu Lain"],
-         ["🤖 Auto Entry", "💎 Sinyal Elit"]]          # QC 158b: baris sendiri supaya tiap baris tetap maks 3 tombol
+         ["🤖 Auto Entry", "💎 Sinyal Elit", "🐦 Share X"]]          # QC 158b: baris sendiri supaya tiap baris tetap maks 3 tombol
 # label -> perintah. None = buka sub menu inline. Alarm dan Info tidak lagi di menu bawah (ada di Menu Lain), labelnya tetap dikenali.
 LABEL = {"📊 Status": "/status", "📡 Sinyal 4J": "/sinyal4j", "₿ Cek BTC": "/cek BTC", "💼 Modal": None, "📝 Entry": None,
          "🎯 Kelola Posisi": None, "🔔 Alarm": None, "🧩 Jalur Sinyal": None, "🔎 Cek Koin": None,
          "📰 Berita": "/berita", "📈 Laporan": None, "🪰 Lalat Abdul": "/lalat", "🐙 Otak Gurita": "/gurita", "😴 Mode Tidur": "/tidur", "❓ Info": "/bantuan",
          "🌐 Spot dan CFD": None, "📚 Menu Lain": None,
-         "🧭 Arah Pasar": "/pasar", "🤖 Auto Entry": "/auto", "💎 Sinyal Elit": "/elit", "🧭 Himbauan BTC": "/himbauan", "🔬 Otopsi Rugi": "/otopsi"}
+         "🧭 Arah Pasar": "/pasar", "🤖 Auto Entry": "/auto", "💎 Sinyal Elit": "/elit", "🧭 Himbauan BTC": "/himbauan", "🔬 Otopsi Rugi": "/otopsi", "🐦 Share X": "/x"}
 # label lama v150 awal, tetap dikenali kalau keyboard lama masih tampil
 LAMA = {"🧠 Otak Lalat": "🪰 Lalat Abdul", "🪰 Otak Lalat": "🪰 Lalat Abdul", "Cek BTC": "₿ Cek BTC", "📚 Semua Fitur": "📚 Menu Lain"}
 
@@ -402,6 +402,11 @@ def tombol_untuk(cmd, args, isi, uid=None, nama=""):
                  [("⚙️ Lev 5x", "c:/auto lev 5"), ("⚙️ Lev 10x", "c:/auto lev 10"), ("⚙️ Lev 20x", "c:/auto lev 20")],
                  [("🧪 Simulasi", "c:/auto coba"), ("🟢 Live (uang asli)", "c:/auto live")],
                  [("✅ Ya, konfirmasi", "c:/auto ya"), ("📜 Riwayat", "c:/auto riwayat 10"), ("🔄 Segarkan", "c:/auto")]]
+    elif cmd in ("/x", "/sharex"):          # QC 179 Share X lewat tombol
+        extra = [[("❓ Tanya dulu", "c:/x tanya"), ("⚡ Otomatis", "c:/x otomatis"), ("⏹ Mati", "c:/x mati")],
+                 [("🧪 Simulasi", "c:/x simulasi"), ("🟢 Live (posting asli)", "y:/x live")],
+                 [("⏸ Pause darurat", "c:/x pause"), ("▶️ Lanjut", "c:/x lanjut")],
+                 [("🔌 Cek koneksi", "c:/x cek"), ("📜 Antrean", "c:/x antre"), ("🔄 Segarkan", "c:/x")]]
     elif cmd == "/modal":
         extra = _modal_rows()
     elif cmd in ("/berita", "/kabar", "/viral", "/news"):
