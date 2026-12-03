@@ -5,3 +5,6 @@ __pycache__/
 *.pyc
 state/
 qse_state/
+.env_x
+.env_x.*
+*.db
