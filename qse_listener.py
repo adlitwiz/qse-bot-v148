@@ -1265,6 +1265,11 @@ def _tugas_menit():
         AU.tik()
     except Exception as ex:
         __import__("config").diam("qse_listener.py:auto_tik", ex)
+    try:          # QC 180: TEMBUS TRENDLINE 4J untuk auto entry (sekali per candle 4J, di thread sendiri)
+        import qse_auto as AU_tr
+        AU_tr.trend_tik()
+    except Exception as ex:
+        __import__("config").diam("qse_listener.py:trend", ex)
     try:          # QC 179: pekerja Share X dan pantau hasil sinyal yang sudah dishare
         import qse_x as QX
         QX.tik()

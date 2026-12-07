@@ -25,6 +25,7 @@ import hmac
 import json
 import math
 import os
+import threading
 import time
 import urllib.parse
 
@@ -43,6 +44,8 @@ BATAS = dict(
     susul_kali=0.5,
     btc30_lawan=15.0,         # QC 174 (run_v339/v340): sinyal yang melawan gerak BTC 30 hari lebih dari 15% tidak di-entry
     slot_telat=2,             # QC 171: slot khusus TELAT PULLBACK (run_v323)
+    slot_trend=3,             # QC 180 (run_v350): slot khusus TEMBUS TRENDLINE 4J, hanya profil yang diuji (ALPHARD + LOW)
+    trend_risiko=1.0,         # QC 180: risiko % per trade TEMBUS TRENDLINE (pilihan uji: 1% slot 3)
     telat_maks=2.0,           # QC 171: risiko maksimum TELAT PULLBACK (diuji 2%)           # QC 169: pengali risiko entry susulan (sinyal PANTAU yang berubah jadi LAPIS di daftar per jam)              # QC 166: risiko maksimum satu posisi setelah pengali OTAK IQ x1.5
     slot_atas=2,              # QC 161 run_v297: +2 slot khusus 👑 LEGEND dan 🏎 IMORTAL saat 6 slot penuh (12 bulan 583 jadi 636, DD 29% jadi 31%)
     rugi_harian=8.0,          # % ekuitas awal hari (WIB). Pengaman bencana: tidak membuka posisi baru sampai besok. QC 177: per profil
@@ -80,8 +83,11 @@ PROFIL = {"AMAN": {1: 1.0, 2: 0.5, 3: 0.25, "legend": 3.0, "imortal": 1.5, "maks
           # Dari 150: latih 12,8 M / uji 48.647 / 12 bln 895 / 6 bln 485, DD 44/63/48/48%. HIGH: 393 jt / 15.705 / 740 / 435, DD 34/59/59/41%.
           # QC 176 (run_v344): + OTAK IQ di LAPIS biasa + TELAT PULLBACK 2% (2 slot sendiri). 12 bln 895 ke 1.199, uji 48.647 ke 70.836,
           # 6 bln 485 ke 522, latih 12,8 M ke 21,1 M, DD 44/63/48/48 ke 44/63/46/46. IQ di slot besar gagal (uji turun ke 40.058).
+          # QC 180 (run_v349/v350): + 📐 TEMBUS TRENDLINE 4J 1%, 3 slot sendiri, keluar aturan v150. 12 bln 1.199 ke 1.511, uji 70.836 ke 89.616,
+          # 6 bln 522 ke 640, latih 21,1 M ke 21,6 M, DD 44/63/46/46 ke 44/64/47/47. Hari ada entry (12 bln) 54% ke 63%.
+          # WHIP-FADE (6 bln turun), SEKTOR 4J (latih rugi), IQ per jalur (AUC 0.45-0.55) GAGAL, tidak dipasang.
           "ALPHARD_LOW": {1: 1.0, 2: 0.5, 3: 0.25, "legend": 20.0, "imortal": 20.0, "maks": 1.5, "slot_besar": 2, "slot_biasa": 6,
-                          "iq_besar_mati": True, "telat_risiko": 2.0, "nama": "🚐 ALPHARD + LOW (sinyal besar 20%, LAPIS biasa risiko kecil)"}}
+                          "iq_besar_mati": True, "telat_risiko": 2.0, "trend": True, "nama": "🚐 ALPHARD + LOW (sinyal besar 20%, LAPIS biasa risiko kecil)"}}
 
 
 HARIAN = {"AMAN": 8.0, "SEDANG": 15.0, "AGRESIF": 25.0, "IMORTAL": 15.0, "ALPHARD": 45.0, "ALPHARD_LOW": 45.0}
@@ -398,9 +404,11 @@ def rencana(a, s, px, eq, info):
     pk = max(float(a.get("puncak") or 0), eq)
     if s.get("telat"):          # QC 171 TELAT PULLBACK: risiko LAPIS 1 profil, paling besar 2% seperti uji v323, tanpa pengali IQ
         rp = min(pf.get("telat_risiko") or pf[1], BATAS["telat_maks"])
+    if s.get("trend"):          # QC 180 TEMBUS TRENDLINE: risiko tetap 1% seperti uji run_v350, tanpa IQ
+        rp = BATAS["trend_risiko"]
     if s.get("susulan"):          # QC 169: entry susulan PANTAU jadi LAPIS, belum teruji, lot setengah
         rp *= BATAS["susul_kali"]
-    iq_nm, iq_k = iq_lot(s) if not s.get("telat") else ("", 1.0)
+    iq_nm, iq_k = iq_lot(s) if not (s.get("telat") or s.get("trend")) else ("", 1.0)
     if pf.get("hanya_atas") or pf.get("tanpa_iq") or (pf.get("iq_besar_mati") and (s.get("legend") or s.get("imortal"))):          # QC 173/176
         iq_nm, iq_k = "", 1.0
     if iq_k != 1.0:          # QC 166 OTAK IQ (run_v310): x1.5 peluang menang tinggi, x0.5 rendah, jumlah sinyal sama
@@ -412,7 +420,7 @@ def rencana(a, s, px, eq, info):
     lev_user = min(int(a.get("lev") or 1), int(info["lev_maks"]), BATAS["lev_maks_mutlak"])
     jatah_margin = modal / (pf.get("posisi") or (BATAS["maks_posisi"] + BATAS["slot_atas"]))          # 8 slot total (ALPHARD 2), margin tidak pernah melebihi modal
     if pf.get("slot_besar"):          # QC 175: 2 slot besar 40% modal, 6 slot biasa 1/30 modal (total <= modal)
-        jatah_margin = modal * 0.4 if (s.get("legend") or s.get("imortal")) else modal / 30
+        jatah_margin = modal * 0.4 if (s.get("legend") or s.get("imortal")) else (modal / 20 if s.get("trend") else modal / 30)          # QC 180
     if qty * px > jatah_margin * lev_user:          # leverage tidak cukup: posisi diperkecil, risiko ikut turun
         qty = jatah_margin * lev_user / px
     qty = _bulat_bawah(qty, info["step"])
@@ -470,8 +478,13 @@ def _boleh_buka(a, s, now):
     if pf_.get("slot_besar"):          # QC 175 ALPHARD + LOW: dua kolam slot terpisah
         nb = sum(1 for p in a.get("posisi", {}).values() if p.get("besar"))
         nt = sum(1 for p in a.get("posisi", {}).values() if p.get("telat"))
-        if s.get("telat"):          # QC 176: TELAT punya 2 slot sendiri
-            if nt >= BATAS["slot_telat"]:
+        ntr = sum(1 for p in a.get("posisi", {}).values() if p.get("trend"))
+        nt += ntr
+        if s.get("trend"):          # QC 180: TEMBUS TRENDLINE punya 3 slot sendiri
+            if ntr >= BATAS["slot_trend"]:
+                return f"slot TEMBUS TRENDLINE sudah {BATAS['slot_trend']}"
+        elif s.get("telat"):          # QC 176: TELAT punya 2 slot sendiri
+            if nt - ntr >= BATAS["slot_telat"]:
                 return f"slot TELAT PULLBACK sudah {BATAS['slot_telat']}"
         elif atas:
             if nb >= pf_["slot_besar"]:
@@ -479,6 +492,8 @@ def _boleh_buka(a, s, now):
         elif len(a.get("posisi", {})) - nb - nt >= pf_["slot_biasa"]:
             return f"slot biasa sudah {pf_['slot_biasa']}"
         # QC 177: lanjut ke cek koin dobel, jeda koin, batas order, dan rugi harian (dulu langsung lolos)
+    elif s.get("trend"):
+        return "profil ini tidak memakai TEMBUS TRENDLINE (hanya ALPHARD + LOW yang diuji)"
     batas_ = BATAS["maks_posisi"] + (BATAS["slot_atas"] if atas else 0)
     n_tel = sum(1 for p in a.get("posisi", {}).values() if p.get("telat"))
     if pf_.get("slot_besar"):
@@ -630,6 +645,136 @@ def telat(sym, arah, px, sl, jalur, now=None):
     return out
 
 
+TREND_FILE = os.path.join(STATE_DIR, "auto_trend.json")
+_TREND_LOCK = threading.Lock()
+
+
+def trend_scan(now=None, koin=150):
+    """QC 180: cari TEMBUS TRENDLINE 4J (qse_trendline, aturan juara v165) di candle 4J yang BARU tutup, top 150 koin menurut turnover.
+    Return list dict(sym, entry, sl, ...)."""
+    import bybit_fetch as B
+    import qse_trendline as TL
+    from concurrent.futures import ThreadPoolExecutor
+    now = now or time.time()
+    t_tutup = int(now // 14400) * 14400 * 1000          # awal candle yang sedang jalan = waktu tutup candle terakhir
+    tk = B.get_tickers() or {}
+    syms = [s_ for s_ in sorted(tk, key=lambda s_: -float(tk[s_].get("turnover") or 0)) if s_.endswith("USDT")][:koin]
+
+    def satu(s_):
+        try:
+            df = B._raw(s_, "240", 1000)
+            if df is None or len(df) < 260:
+                return None
+            df = df[df.index.values + 14400000 <= t_tutup]
+            if not len(df) or int(df.index[-1]) + 14400000 != t_tutup:
+                return None
+            k_ = TL.kandidat(df)
+            return dict(sym=s_, **k_) if k_ else None
+        except Exception as ex:
+            __import__("config").diam("qse_auto.py:trend_scan", ex)
+            return None
+    with ThreadPoolExecutor(6) as ex:
+        return [x for x in ex.map(satu, syms) if x]
+
+
+def trend_entry(kand, now=None):
+    """QC 180: entry TEMBUS TRENDLINE untuk tiap akun auto yang profilnya memakai TREND (ALPHARD + LOW). LONG MARKET, SL 1.5 ATR,
+    TP 20% di +0.5R lalu aturan keluar robot v150 (sama dengan uji run_v350). Dilewati tanpa pesan grup (alasan di Riwayat)."""
+    now = now or time.time()
+    out = []
+    for k_ in kand:
+        r = k_["entry"] - k_["sl"]
+        if r <= 0:
+            continue
+        s = dict(sym=k_["sym"], arah="LONG", lapis=1, trend=True, lot=1.0, entry=k_["entry"], sl=k_["sl"], tps=k_["entry"] + 0.5 * r,
+                 a=None, b=None, iq_nilai=None)
+        for uid in pengguna_auto():
+            try:
+                if not profil(_akun(_baca(), uid)).get("trend"):
+                    continue
+                x = _entry_satu(uid, s, now)
+                if x and "dilewati" not in x:
+                    out.append(x)
+            except Exception as ex:
+                __import__("config").diam("qse_auto.py:trend_entry", ex)
+    for x in out:
+        _kirim(x)
+    return out
+
+
+def trend_tik(now=None, mulai_thread=True):
+    """QC 180: dipanggil tiap menit. Sekali per candle 4J (1-30 menit sesudah tutup) jalankan scan + entry di thread terpisah.
+    Hanya kalau ada akun auto aktif dengan profil TREND. Saklar QSE_AUTO_TREND=0."""
+    if os.environ.get("QSE_AUTO_TREND", "1") == "0":
+        return False
+    now = now or time.time()
+    lewat = now % 14400
+    if not (60 <= lewat <= 1800):
+        return False
+    if not any(profil(a).get("trend") for u, a in _baca().items() if isinstance(a, dict) and a.get("aktif")):
+        return False
+    q = int(now // 14400)
+    with _TREND_LOCK:
+        try:
+            with open(TREND_FILE) as f:
+                st = json.load(f)
+        except Exception:
+            st = {}
+        if st.get("q") == q:
+            return False
+        os.makedirs(STATE_DIR, exist_ok=True)
+        with open(TREND_FILE + ".tmp", "w") as f:
+            json.dump(dict(q=q, t=now), f)
+        os.replace(TREND_FILE + ".tmp", TREND_FILE)
+
+    def kerja():
+        try:
+            trend_entry(trend_scan(now), now)
+        except Exception as ex:
+            __import__("config").diam("qse_auto.py:trend_kerja", ex)
+    if mulai_thread:
+        threading.Thread(target=kerja, daemon=True, name="qse-trend").start()
+    else:
+        kerja()
+    return True
+
+
+def kenapa(uid, hari=7, now=None):
+    """QC 180: ringkasan alasan auto entry TIDAK masuk dalam N hari (dari Riwayat), plus kondisi pasar yang sedang menahan."""
+    import re
+    now = now or time.time()
+    a = _akun(_baca(), uid)
+    hit, masuk = {}, 0
+    for t_, teks in a.get("log") or []:
+        if now - t_ > hari * 86400:
+            continue
+        if teks.startswith("ENTRY") or teks.startswith("SIMULASI entry"):
+            masuk += 1
+            continue
+        m = re.match(r"(lewati|dilihat) [^:]*: (.*)", teks)
+        if m:
+            al = re.sub(r"\([^)]*\)", "", m.group(2)).strip()
+            hit[al] = hit.get(al, 0) + 1
+    rows = [f"🔍 <b>KENAPA AUTO BELUM ENTRY · {_nama(uid)}</b> ({hari} hari terakhir)",
+            f"Status: {'▶️ nyala' if a.get('aktif') else '⏹ mati'}{' (pause)' if a.get('pause') else ''}, {'🟢 LIVE' if a.get('live') else '🧪 simulasi'}, "
+            f"profil {profil(a)['nama']}", f"Entry {hari} hari: {masuk}"]
+    v = btc30()
+    if v is not None and abs(v) > BATAS["btc30_lawan"]:
+        rows.append(f"⚠️ BTC 30 hari {v:+.1f}%: semua sinyal {'LONG' if v < 0 else 'SHORT'} ditahan (pengaman bulan rugi QC 174). "
+                    f"Hanya sinyal {'SHORT' if v < 0 else 'LONG'} yang boleh masuk.")
+    if hit:
+        rows.append("Alasan sinyal dilewati (terbanyak dulu):")
+        for al, n in sorted(hit.items(), key=lambda z: -z[1])[:5]:
+            rows.append(f"{n}x · {html_aman(al)}")
+    elif not masuk:
+        rows.append("Tidak ada kartu LAPIS yang sampai ke robot. Artinya mesin memang belum mengeluarkan sinyal layak entry.")
+    return "\n".join(rows)
+
+
+def html_aman(t):
+    return str(t).replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;")
+
+
 def _catat_diam(teks, t_kartu=None):
     """QC 168: kartu sinyal yang sampai ke auto tapi tidak diambil (bukan LAPIS, atau level tidak terbaca) dicatat di Riwayat
     supaya alasan tidak ada entry selalu kelihatan. Sekali per koin, arah, dan candle 4J. Tanpa pesan grup."""
@@ -674,6 +819,8 @@ def _entry_satu(uid, s, now, klien=None):
     lp = "👑 LEGEND" if s.get("legend") else "🏎 IMORTAL LAMBO" if s.get("imortal") else {1: "💎 LAPIS 1", 2: "🔷 LAPIS 2", 3: "🟢 LAPIS 3"}[s["lapis"]]
     if s.get("telat"):
         lp = "🪝 TELAT PULLBACK"
+    if s.get("trend"):
+        lp = "📐 TEMBUS TRENDLINE"
     if s.get("susulan"):
         lp += " SUSULAN (dulu PANTAU, lot x0.5)"
     if alasan:
@@ -767,7 +914,7 @@ def _entry_satu(uid, s, now, klien=None):
     def f4(d):
         a = _akun(d, uid)
         a["posisi"][link] = dict(sym=s["sym"], arah=s["arah"], side=side, qty0=qty, entry=avg, sl=float(sl_t), idx=idx, t=int(now),
-                                 lapis=s["lapis"], telat=bool(s.get("telat")), besar=bool(s.get("legend") or s.get("imortal")), ledger=lid, tp_id=tp_id, step=info["step"], tick=info["tick"])
+                                 lapis=s["lapis"], telat=bool(s.get("telat")), trend=bool(s.get("trend")), besar=bool(s.get("legend") or s.get("imortal")), ledger=lid, tp_id=tp_id, step=info["step"], tick=info["tick"])
         _catat(a, f"ENTRY {s['sym']} {s['arah']} qty {qty:g} di {avg:g}")
     ubah(f4)
     return (f"🤖 <b>AUTO ENTRY {nm}</b> ✅\n{teks_rc.replace('qty ' + _fmt(rc['qty'], info['step']), 'qty ' + _fmt(qty, info['step']))}\n"
@@ -1043,7 +1190,7 @@ def perintah(uid, args):
         if pil == "ALPHARD_LOW":
             ubah(lambda d: _akun(d, uid).update(konfirm=dict(aksi="PROFIL", nilai=pil, t=now)))
             return ("🚐 ALPHARD + LOW: 👑 LEGEND dan 🏎 IMORTAL risiko 20% (2 slot besar), LAPIS 1/2/3 risiko 1% / 0.5% / 0.25% (6 slot biasa). "
-                    "Plus OTAK IQ di LAPIS biasa dan TELAT PULLBACK 2%. Sekitar 10 trade per minggu. Uji 12 bulan dari 150: jadi 1.199 (HIGH 740), turun terdalam 46% (HIGH 59%), "
+                    "Plus OTAK IQ di LAPIS biasa, TELAT PULLBACK 2%, dan 📐 TEMBUS TRENDLINE 1% (3 slot sendiri). Sekitar 13 trade per minggu. Uji 12 bulan dari 150: jadi 1.511 (HIGH 740), turun terdalam 47% (HIGH 59%), "
                     "bulan terburuk di uji -57%. Tekan ✅ Ya dalam 30 detik.")
         if pil == "ALPHARD":
             ubah(lambda d: _akun(d, uid).update(konfirm=dict(aksi="PROFIL", nilai=pil, t=now)))
@@ -1062,6 +1209,8 @@ def perintah(uid, args):
         return f"✅ Profil risiko sekarang {PROFIL[pil]['nama']}."
     if sub == "RIWAYAT":
         return riwayat(uid, int(angka or 10))
+    if sub in ("KENAPA", "CEK"):          # QC 180
+        return kenapa(uid)
     return _ringkas(uid, _akun(_baca(), uid))
 
 
