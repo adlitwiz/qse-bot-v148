@@ -31,10 +31,16 @@ def pivot_high(h, k=K):
     return ph
 
 
-def kejadian(h, l, c, v, mulai=250, hanya=None):
-    """Semua tembus trendline LONG yang lolos saringan. hanya = indeks candle tertentu (live: candle terakhir).
-    Return list dict(i, slope, garis, body, vol, atr)."""
+def kejadian(h, l, c, v, mulai=250, hanya=None, arah=1, slope_min=None, vol_min=None, body_min=None, ema=True):
+    """Semua tembus trendline yang lolos saringan. arah=1 LONG (garis resistance turun dari pivot high, tutup di atas, di atas EMA 200).
+    arah=-1 SHORT, cermin (garis support naik dari pivot low, tutup di bawah, di bawah EMA 200). hanya = indeks candle tertentu (live).
+    Parameter saringan None = nilai juara v165. Return list dict(i, slope, garis, body, vol, atr)."""
+    slope_min = SLOPE_MIN if slope_min is None else slope_min
+    vol_min = VOL_MIN if vol_min is None else vol_min
+    body_min = BODY_MIN if body_min is None else body_min
     h, l, c, v = (np.asarray(x, float) for x in (h, l, c, v))
+    if arah == -1:          # cermin: harga dibalik, LOW jadi HIGH
+        h, l, c = -l, -h, -c
     n = len(c)
     if n < mulai + 1:
         return []
@@ -69,8 +75,8 @@ def kejadian(h, l, c, v, mulai=250, hanya=None):
         rng = max(h[i] - l[i], 1e-12)
         body = (c[i] - ln) / rng
         vol = v[i] / va[i] if va[i] and np.isfinite(va[i]) and va[i] > 0 else 0.0
-        if slope >= SLOPE_MIN and vol >= VOL_MIN and body >= BODY_MIN and c[i] > e200[i]:
-            out.append(dict(i=i, slope=float(slope), garis=float(ln), body=float(body), vol=float(vol), atr=float(a[i])))
+        if slope >= slope_min and vol >= vol_min and body >= body_min and (c[i] > e200[i] or not ema):
+            out.append(dict(i=i, slope=float(slope), garis=float(ln * arah), body=float(body), vol=float(vol), atr=float(a[i])))
     return out
 
 

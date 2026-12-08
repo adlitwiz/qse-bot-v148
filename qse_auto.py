@@ -44,7 +44,7 @@ BATAS = dict(
     susul_kali=0.5,
     btc30_lawan=15.0,         # QC 174 (run_v339/v340): sinyal yang melawan gerak BTC 30 hari lebih dari 15% tidak di-entry
     slot_telat=2,             # QC 171: slot khusus TELAT PULLBACK (run_v323)
-    slot_trend=3,             # QC 180 (run_v350): slot khusus TEMBUS TRENDLINE 4J, hanya profil yang diuji (ALPHARD + LOW)
+    slot_trend=5,             # QC 182 (run_v357): slot khusus TEMBUS TRENDLINE 4J (QC 180: 3), hanya profil yang diuji (ALPHARD + LOW)
     trend_risiko=1.0,         # QC 180: risiko % per trade TEMBUS TRENDLINE (pilihan uji: 1% slot 3)
     telat_maks=2.0,           # QC 171: risiko maksimum TELAT PULLBACK (diuji 2%)           # QC 169: pengali risiko entry susulan (sinyal PANTAU yang berubah jadi LAPIS di daftar per jam)              # QC 166: risiko maksimum satu posisi setelah pengali OTAK IQ x1.5
     slot_atas=2,              # QC 161 run_v297: +2 slot khusus 👑 LEGEND dan 🏎 IMORTAL saat 6 slot penuh (12 bulan 583 jadi 636, DD 29% jadi 31%)
@@ -86,11 +86,25 @@ PROFIL = {"AMAN": {1: 1.0, 2: 0.5, 3: 0.25, "legend": 3.0, "imortal": 1.5, "maks
           # QC 180 (run_v349/v350): + 📐 TEMBUS TRENDLINE 4J 1%, 3 slot sendiri, keluar aturan v150. 12 bln 1.199 ke 1.511, uji 70.836 ke 89.616,
           # 6 bln 522 ke 640, latih 21,1 M ke 21,6 M, DD 44/63/46/46 ke 44/64/47/47. Hari ada entry (12 bln) 54% ke 63%.
           # WHIP-FADE (6 bln turun), SEKTOR 4J (latih rugi), IQ per jalur (AUC 0.45-0.55) GAGAL, tidak dipasang.
-          "ALPHARD_LOW": {1: 1.0, 2: 0.5, 3: 0.25, "legend": 20.0, "imortal": 20.0, "maks": 1.5, "slot_besar": 2, "slot_biasa": 6,
-                          "iq_besar_mati": True, "telat_risiko": 2.0, "trend": True, "nama": "🚐 ALPHARD + LOW (sinyal besar 20%, LAPIS biasa risiko kecil)"}}
+          # QC 181 (run_v355/v356): slot biasa 6 ke 8 dan SHORT istirahat saat BTC 30 hari < -15% (crash; SHORT LAPIS historis PF 0.66-0.82,
+          # PANTAU SHORT 0.24-0.84). 12 bln 1.511 ke 1.671, uji 89.616 ke 104.043, 6 bln 640 ke 665, latih 21,6 M ke 27,4 M, DD +0-1 poin.
+          # QC 182 (run_v357/v357b): slot biasa 12, slot TREND 5, slot TELAT 3 (pilihan latih di antara yang lolos; slot tak terbatas
+          # tidak dipakai karena margin live terbatas). 12 bln 1.671 ke 1.813, uji 104.043 ke 115.309, 6 bln 665 ke 750, latih 27,4 M ke
+          # 59,2 M, trade 12 bln 699 ke 757, DD 44/65/47/47 ke 44/65/43/43.
+          # QC 183 (run_v359): slot TELAT 3 ke 5. 12 bln 1.813 ke 1.974, uji 115.309 ke 125.852, latih 59,2 M ke 62,7 M, 6 bln tetap 750,
+          # DD tetap. Gagal: slot besar 3-4 (DD 12 bln 59-69%), slot biasa 16-20 (6 bln turun), TREND 7 (tidak berubah).
+          "ALPHARD_LOW": {1: 1.0, 2: 0.5, 3: 0.25, "legend": 20.0, "imortal": 20.0, "maks": 1.5, "slot_besar": 2, "slot_biasa": 12, "slot_telat": 5, "crash_short": True,
+                          "iq_besar_mati": True, "telat_risiko": 2.0, "trend": True, "nama": "🚐 ALPHARD + LOW (sinyal besar 20%, LAPIS biasa risiko kecil)"},
+          # QC 184 🚀 ALPHARD MAX (run_v360, pilihan user): sama dengan ALPHARD + LOW tapi TANPA batas slot, entry terus sampai margin habis,
+          # leverage 20x. Uji dengan model margin (margin = nilai posisi / 20, total <= saldo), dari 150, dibanding ALPHARD + LOW di 20x:
+          # 12 bln 2.084 lawan 1.962, 6 bln 1.303 lawan 731, uji 244.671 lawan 63.863, latih 386 M lawan 40 M. Trade 12 bln 790 lawan 751.
+          # DD 48/68/59/46 lawan 44/71/43/43. TIDAK lolos aturan (DD 12 bln +16 poin), dipasang sebagai profil pilihan atas permintaan user.
+          "ALPHARD_MAX": {1: 1.0, 2: 0.5, 3: 0.25, "legend": 20.0, "imortal": 20.0, "maks": 1.5, "slot_besar": 999, "slot_biasa": 999, "slot_telat": 999,
+                          "slot_trend": 999, "max_margin": True, "lev_paksa": 20, "crash_short": True, "iq_besar_mati": True, "telat_risiko": 2.0,
+                          "trend": True, "nama": "🚀 ALPHARD MAX (tanpa batas slot, entry sampai margin habis, 20x)"}}
 
 
-HARIAN = {"AMAN": 8.0, "SEDANG": 15.0, "AGRESIF": 25.0, "IMORTAL": 15.0, "ALPHARD": 45.0, "ALPHARD_LOW": 45.0}
+HARIAN = {"AMAN": 8.0, "SEDANG": 15.0, "AGRESIF": 25.0, "IMORTAL": 15.0, "ALPHARD": 45.0, "ALPHARD_LOW": 45.0, "ALPHARD_MAX": 45.0}
 # QC 177 (run_v346): batas rugi harian per profil yang tidak pernah aktif di sejarah 2022-2026 (pengaman bencana murni).
 
 
@@ -418,8 +432,12 @@ def rencana(a, s, px, eq, info):
     risiko_usd = modal * rp / 100
     qty = risiko_usd / jarak
     lev_user = min(int(a.get("lev") or 1), int(info["lev_maks"]), BATAS["lev_maks_mutlak"])
+    if pf.get("lev_paksa"):          # QC 184 ALPHARD MAX: leverage tetap seperti uji (20x), dibatasi maks koin
+        lev_user = min(int(pf["lev_paksa"]), int(info["lev_maks"]), BATAS["lev_maks_mutlak"])
     jatah_margin = modal / (pf.get("posisi") or (BATAS["maks_posisi"] + BATAS["slot_atas"]))          # 8 slot total (ALPHARD 2), margin tidak pernah melebihi modal
-    if pf.get("slot_besar"):          # QC 175: 2 slot besar 40% modal, 6 slot biasa 1/30 modal (total <= modal)
+    if pf.get("max_margin"):          # QC 184 ALPHARD MAX: tanpa jatah per slot, satu posisi boleh memakai sampai seluruh saldo sebagai margin
+        jatah_margin = modal
+    elif pf.get("slot_besar"):          # QC 175: 2 slot besar 40% modal, 6 slot biasa 1/30 modal (total <= modal)
         jatah_margin = modal * 0.4 if (s.get("legend") or s.get("imortal")) else (modal / 20 if s.get("trend") else modal / 30)          # QC 180
     if qty * px > jatah_margin * lev_user:          # leverage tidak cukup: posisi diperkecil, risiko ikut turun
         qty = jatah_margin * lev_user / px
@@ -427,6 +445,8 @@ def rencana(a, s, px, eq, info):
     if qty < info["qmin"] or qty * px < max(info["nmin"], 5.0):
         return None, f"ukuran terlalu kecil ({qty * px:.2f} USDT, minimal {max(info['nmin'], 5.0):g}). Naikkan /auto modal"
     lev = max(1, min(lev_user, math.ceil(qty * px / jatah_margin)))
+    if pf.get("max_margin"):          # QC 184: margin kecil per posisi (nilai / leverage), batasnya total margin <= saldo
+        lev = lev_user
     return dict(qty=qty, lev=lev, risiko=qty * jarak, rp=qty * jarak / modal * 100, modal=modal, notional=qty * px, iq=iq_nm, iq_k=iq_k), None
 
 
@@ -481,11 +501,11 @@ def _boleh_buka(a, s, now):
         ntr = sum(1 for p in a.get("posisi", {}).values() if p.get("trend"))
         nt += ntr
         if s.get("trend"):          # QC 180: TEMBUS TRENDLINE punya 3 slot sendiri
-            if ntr >= BATAS["slot_trend"]:
-                return f"slot TEMBUS TRENDLINE sudah {BATAS['slot_trend']}"
+            if ntr >= pf_.get("slot_trend", BATAS["slot_trend"]):
+                return f"slot TEMBUS TRENDLINE sudah {pf_.get('slot_trend', BATAS['slot_trend'])}"
         elif s.get("telat"):          # QC 176: TELAT punya 2 slot sendiri
-            if nt - ntr >= BATAS["slot_telat"]:
-                return f"slot TELAT PULLBACK sudah {BATAS['slot_telat']}"
+            if nt - ntr >= pf_.get("slot_telat", BATAS["slot_telat"]):
+                return f"slot TELAT PULLBACK sudah {pf_.get('slot_telat', BATAS['slot_telat'])}"
         elif atas:
             if nb >= pf_["slot_besar"]:
                 return f"slot besar ALPHARD sudah {pf_['slot_besar']}"
@@ -591,6 +611,17 @@ def btc30():
         __import__("config").diam("qse_auto.py:btc30", ex)
     _BTC30["v"] = (now, v)
     return v
+
+
+def crash_short(a, arah):
+    """QC 181 (run_v356): profil dengan crash_short (ALPHARD + LOW) tidak membuka SHORT saat BTC 30 hari turun lebih dari 15%.
+    Di crash, SHORT biasanya masuk di harga bawah lalu kena pantulan. Saklar QSE_CRASH_SHORT=0 (SHORT tetap diambil)."""
+    if arah != "SHORT" or not profil(a).get("crash_short") or os.environ.get("QSE_CRASH_SHORT", "1") == "0":
+        return None
+    v = btc30()
+    if v is not None and v < -BATAS["btc30_lawan"]:
+        return f"BTC 30 hari {v:+.1f}%, SHORT istirahat saat crash (uji: SHORT di crash lebih sering kena pantulan)"
+    return None
 
 
 def lawan_btc30(arah):
@@ -760,8 +791,12 @@ def kenapa(uid, hari=7, now=None):
             f"profil {profil(a)['nama']}", f"Entry {hari} hari: {masuk}"]
     v = btc30()
     if v is not None and abs(v) > BATAS["btc30_lawan"]:
-        rows.append(f"⚠️ BTC 30 hari {v:+.1f}%: semua sinyal {'LONG' if v < 0 else 'SHORT'} ditahan (pengaman bulan rugi QC 174). "
-                    f"Hanya sinyal {'SHORT' if v < 0 else 'LONG'} yang boleh masuk.")
+        if v < 0 and profil(a).get("crash_short") and os.environ.get("QSE_CRASH_SHORT", "1") != "0":
+            rows.append(f"⚠️ BTC 30 hari {v:+.1f}%: mode crash. LONG ditahan (QC 174) dan SHORT istirahat (QC 181), karena di uji keduanya "
+                        "rugi saat crash. Robot sengaja diam sampai BTC 30 hari kembali di atas -15%.")
+        else:
+            rows.append(f"⚠️ BTC 30 hari {v:+.1f}%: semua sinyal {'LONG' if v < 0 else 'SHORT'} ditahan (pengaman bulan rugi QC 174). "
+                        f"Hanya sinyal {'SHORT' if v < 0 else 'LONG'} yang boleh masuk.")
     if hit:
         rows.append("Alasan sinyal dilewati (terbanyak dulu):")
         for al, n in sorted(hit.items(), key=lambda z: -z[1])[:5]:
@@ -813,7 +848,7 @@ def _entry_satu(uid, s, now, klien=None):
         return ""
     if s.get("susulan") and now - float((a0.get("koin_t") or {}).get(s["sym"], 0)) < 12 * 3600:
         return ""          # QC 169: koin ini sudah pernah dibuka auto 12 jam terakhir, sinyal yang sama tidak diulang lewat susulan
-    alasan = _boleh_buka(a0, s, now) or lawan_btc30(s["arah"]) or (f"koin ini baru rugi dengan arah {'SHORT' if s['arah'] == 'LONG' else 'LONG'} dalam 24 jam, "
+    alasan = _boleh_buka(a0, s, now) or lawan_btc30(s["arah"]) or crash_short(a0, s["arah"]) or (f"koin ini baru rugi dengan arah {'SHORT' if s['arah'] == 'LONG' else 'LONG'} dalam 24 jam, "
                                          "sinyal balik arah seperti ini sering terombang-ambing (uji PF 0.24-0.38)" if balik_rugi(uid, s, now) else None)
     nm = _nama(uid)
     lp = "👑 LEGEND" if s.get("legend") else "🏎 IMORTAL LAMBO" if s.get("imortal") else {1: "💎 LAPIS 1", 2: "🔷 LAPIS 2", 3: "🟢 LAPIS 3"}[s["lapis"]]
@@ -848,6 +883,11 @@ def _entry_satu(uid, s, now, klien=None):
         if s.get("susulan"):
             return ""
         return f"🤖 <b>AUTO {nm}</b> · {lp} {s['sym']} {s['arah']} dilewati: {alasan}."
+    if profil(a0).get("max_margin"):          # QC 184: entry terus sampai margin habis (juga di simulasi)
+        dipakai = sum(float(p.get("mg") or p.get("qty0", 0) * p.get("entry", 0) / 20) for p in a0.get("posisi", {}).values())
+        if dipakai + rc["notional"] / rc["lev"] > rc["modal"]:
+            return (f"🤖 <b>AUTO {nm}</b> · {s['sym']} dilewati: margin penuh ({dipakai:.2f} dari {rc['modal']:.2f} USDT terpakai), "
+                    "tunggu ada posisi tutup.")
     if live and rc["notional"] / rc["lev"] > av * 0.95:
         return f"🤖 <b>AUTO {nm}</b> · {s['sym']} dilewati: saldo bebas Bybit {av:.2f} USDT tidak cukup untuk margin {rc['notional'] / rc['lev']:.2f}."
     side = "Buy" if s["arah"] == "LONG" else "Sell"
@@ -914,7 +954,7 @@ def _entry_satu(uid, s, now, klien=None):
     def f4(d):
         a = _akun(d, uid)
         a["posisi"][link] = dict(sym=s["sym"], arah=s["arah"], side=side, qty0=qty, entry=avg, sl=float(sl_t), idx=idx, t=int(now),
-                                 lapis=s["lapis"], telat=bool(s.get("telat")), trend=bool(s.get("trend")), besar=bool(s.get("legend") or s.get("imortal")), ledger=lid, tp_id=tp_id, step=info["step"], tick=info["tick"])
+                                 lapis=s["lapis"], telat=bool(s.get("telat")), trend=bool(s.get("trend")), besar=bool(s.get("legend") or s.get("imortal")), mg=round(qty * avg / max(rc["lev"], 1), 4), ledger=lid, tp_id=tp_id, step=info["step"], tick=info["tick"])
         _catat(a, f"ENTRY {s['sym']} {s['arah']} qty {qty:g} di {avg:g}")
     ubah(f4)
     return (f"🤖 <b>AUTO ENTRY {nm}</b> ✅\n{teks_rc.replace('qty ' + _fmt(rc['qty'], info['step']), 'qty ' + _fmt(qty, info['step']))}\n"
@@ -1184,13 +1224,19 @@ def perintah(uid, args):
     if sub in ("RISIKO", "PROFIL"):
         pil = args[1] if len(args) > 1 else ""
         pil = {"LOW": "AMAN", "MEDIUM": "SEDANG", "HIGH": "AGRESIF", "TINGGI": "AGRESIF", "RENDAH": "AMAN", "LAMBO": "IMORTAL", "STABIL": "IMORTAL",
-               "ALPHARDLOW": "ALPHARD_LOW", "ALPHARD+": "ALPHARD_LOW", "ALPHARD+LOW": "ALPHARD_LOW", "ALPHARDPLUS": "ALPHARD_LOW"}.get(pil, pil)
+               "ALPHARDLOW": "ALPHARD_LOW", "ALPHARD+": "ALPHARD_LOW", "ALPHARD+LOW": "ALPHARD_LOW", "ALPHARDPLUS": "ALPHARD_LOW",
+               "ALPHARDMAX": "ALPHARD_MAX", "MAX": "ALPHARD_MAX"}.get(pil, pil)
         if pil not in PROFIL:
-            return "Pilih: /auto risiko aman, sedang, agresif, imortal, alphard, atau alphardlow."
+            return "Pilih: /auto risiko aman, sedang, agresif, imortal, alphard, alphardlow, atau alphardmax."
+        if pil == "ALPHARD_MAX":
+            ubah(lambda d: _akun(d, uid).update(konfirm=dict(aksi="PROFIL", nilai=pil, t=now)))
+            return ("🚀 ALPHARD MAX: sama seperti ALPHARD + LOW, tapi TANPA batas slot. Robot entry terus sampai margin habis, leverage 20x "
+                    "(rugi per trade tetap sesuai SL). Uji 12 bulan dari 150: jadi 2.084 (ALPHARD + LOW di 20x: 1.962), 6 bulan 1.303 (731), "
+                    "sekitar 5% lebih banyak trade. TAPI turun terdalam 12 bulan 59% (ALPHARD + LOW 43%). Tekan ✅ Ya dalam 30 detik.")
         if pil == "ALPHARD_LOW":
             ubah(lambda d: _akun(d, uid).update(konfirm=dict(aksi="PROFIL", nilai=pil, t=now)))
-            return ("🚐 ALPHARD + LOW: 👑 LEGEND dan 🏎 IMORTAL risiko 20% (2 slot besar), LAPIS 1/2/3 risiko 1% / 0.5% / 0.25% (6 slot biasa). "
-                    "Plus OTAK IQ di LAPIS biasa, TELAT PULLBACK 2%, dan 📐 TEMBUS TRENDLINE 1% (3 slot sendiri). Sekitar 13 trade per minggu. Uji 12 bulan dari 150: jadi 1.511 (HIGH 740), turun terdalam 47% (HIGH 59%), "
+            return ("🚐 ALPHARD + LOW: 👑 LEGEND dan 🏎 IMORTAL risiko 20% (2 slot besar), LAPIS 1/2/3 risiko 1% / 0.5% / 0.25% (12 slot biasa). "
+                    "Plus OTAK IQ di LAPIS biasa, TELAT PULLBACK 2%, dan 📐 TEMBUS TRENDLINE 1% (5 slot sendiri). Sekitar 15 trade per minggu. Uji 12 bulan dari 150: jadi 1.974 (HIGH 740), turun terdalam 43% (HIGH 59%), "
                     "bulan terburuk di uji -57%. Tekan ✅ Ya dalam 30 detik.")
         if pil == "ALPHARD":
             ubah(lambda d: _akun(d, uid).update(konfirm=dict(aksi="PROFIL", nilai=pil, t=now)))

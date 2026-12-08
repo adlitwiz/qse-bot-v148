@@ -399,6 +399,7 @@ def tombol_untuk(cmd, args, isi, uid=None, nama=""):
                  [("🛡 Low risk", "c:/auto risiko aman"), ("⚖️ Medium", "c:/auto risiko sedang"), ("🔥 High risk", "c:/auto risiko agresif")],
                  [("🏎 Imortal Lambo (paling stabil)", "c:/auto risiko imortal"), ("🚐 Alphard (2 posisi besar)", "c:/auto risiko alphard")],
                  [("🚐 Alphard + Low (sering trade)", "c:/auto risiko alphardlow")],
+                 [("🚀 Alphard MAX (sampai saldo habis)", "c:/auto risiko alphardmax")],
                  [("⚙️ Lev 5x", "c:/auto lev 5"), ("⚙️ Lev 10x", "c:/auto lev 10"), ("⚙️ Lev 20x", "c:/auto lev 20")],
                  [("🧪 Simulasi", "c:/auto coba"), ("🟢 Live (uang asli)", "c:/auto live")],
                  [("✅ Ya, konfirmasi", "c:/auto ya"), ("📜 Riwayat", "c:/auto riwayat 10"), ("🔄 Segarkan", "c:/auto")],
