@@ -624,6 +624,67 @@ def crash_short(a, arah):
     return None
 
 
+def minggu_long(arah, now=None, a=None):
+    """QC 185 BELAJAR DARI KESALAHAN (riset/upgrade/ajar, 24.221 sinyal 89 koin 2021 - Nov 2026, dipilih dari data latih saja).
+    LONG yang masuk hari Minggu WIB rugi di 6 dari 6 tahun (2021-2026), rata -0.087R latih dan -0.065R uji per sinyal.
+    Dibuang (filter QC 174/181 sudah aktif): R rata latih +0.066 ke +0.073 (PF 1.26 ke 1.29), uji +0.080 ke +0.085 (PF 1.29 ke 1.31),
+    12 bln -83R ke -78R, 6 bln -11R ke -4R. DD semua sinyal risiko 0.25%: latih 28.9 ke 26.5%, uji 50.1 ke 48.7%. Sinyal berkurang 3.6%. SHORT hari Minggu tetap jalan.
+    Portofolio ALPHARD + LOW 20x dari 150 (run_v368, bangun ulang 192 koin): mulai Jan 2025 755 ke 1.394 (DD 76 ke 71%), 12 bln 113 ke 135
+    (DD 59 ke 56%), 6 bln 130 sama, Th1-Th4 semua sama atau naik, DD tidak pernah naik. Saklar QSE_MINGGU_LONG=0."""
+    if arah != "LONG" or os.environ.get("QSE_MINGGU_LONG", "1") == "0" or (a or {}).get("minggu_ambil"):
+        return None          # saklar per akun: tombol 🗓 di menu Auto Entry (/auto minggu ambil | tahan)
+    if time.gmtime((now or time.time()) + 7 * 3600).tm_wday != 6:
+        return None
+    return "LONG hari Minggu WIB, di uji 2021-2026 rugi tiap tahun (pasar akhir pekan sepi, breakout sering palsu)"
+
+
+def _bayangan_minggu(uid, s, now):
+    """Catat LONG Minggu yang dilewati supaya hasil seandainya diambil bisa dinilai di live (lihat rapor_minggu)."""
+    def f(d):
+        a = _akun(d, uid)
+        a.setdefault("bayangan_minggu", []).append(dict(t=int(now), sym=s["sym"], entry=float(s["entry"]), sl=float(s["sl"])))
+        a["bayangan_minggu"] = a["bayangan_minggu"][-300:]
+    ubah(f)
+
+
+def nilai_bayangan(x, now=None):
+    """Hasil R seandainya LONG Minggu diambil: SL kena dulu = -1R, selain itu harga tutup candle 1 jam ke-30 (batas robot 30 jam).
+    None kalau belum 30 jam atau data gagal."""
+    now = now or time.time()
+    if now - x["t"] < 30 * 3600:
+        return None
+    r = x["entry"] - x["sl"]
+    if r <= 0:
+        return None
+    try:
+        import bybit_fetch as B
+        df = B._raw(x["sym"], "60", 200)
+        if df is None or not len(df):
+            return None
+        g = df[df.index.values >= x["t"] * 1000 - 3600000].iloc[:30]
+        if len(g) < 30:
+            return None
+        for lo, cl in zip(g["low"].values.astype(float), g["close"].values.astype(float)):
+            if lo <= x["sl"]:
+                return -1.0
+        return float((cl - x["entry"]) / r)
+    except Exception as ex:
+        __import__("config").diam("qse_auto.py:nilai_bayangan", ex)
+        return None
+
+
+def rapor_minggu(uid, now=None):
+    """Satu baris rapor QC 185 untuk menu Kenapa: berapa LONG Minggu dilewati dan hasil bayangannya."""
+    xs = _akun(_baca(), uid).get("bayangan_minggu") or []
+    if not xs:
+        return None
+    nilai = [v for v in (nilai_bayangan(x, now) for x in xs[-40:]) if v is not None]
+    t = f"🗓 LONG hari Minggu dilewati (QC 185): {len(xs)} sinyal"
+    if nilai:
+        t += f". Seandainya diambil, {len(nilai)} yang sudah selesai: total {sum(nilai):+.1f}R ({'aturan menyelamatkan saldo' if sum(nilai) < 0 else 'aturan merugikan, cek lagi'})"
+    return t + "."
+
+
 def lawan_btc30(arah):
     """QC 174 POLA BULAN RUGI (run_v337-v340): bulan rugi terjadi saat sinyal melawan arah BTC. Sinyal yang melawan gerak BTC 30 hari
     terakhir lebih dari 15% dibuang. Semua profil lolos 4 periode (saldo naik atau sama, DD turun atau sama). Contoh 12 bln dari 150:
@@ -797,6 +858,9 @@ def kenapa(uid, hari=7, now=None):
         else:
             rows.append(f"⚠️ BTC 30 hari {v:+.1f}%: semua sinyal {'LONG' if v < 0 else 'SHORT'} ditahan (pengaman bulan rugi QC 174). "
                         f"Hanya sinyal {'SHORT' if v < 0 else 'LONG'} yang boleh masuk.")
+    rm = rapor_minggu(uid, now)
+    if rm:
+        rows.append(rm)
     if hit:
         rows.append("Alasan sinyal dilewati (terbanyak dulu):")
         for al, n in sorted(hit.items(), key=lambda z: -z[1])[:5]:
@@ -848,7 +912,8 @@ def _entry_satu(uid, s, now, klien=None):
         return ""
     if s.get("susulan") and now - float((a0.get("koin_t") or {}).get(s["sym"], 0)) < 12 * 3600:
         return ""          # QC 169: koin ini sudah pernah dibuka auto 12 jam terakhir, sinyal yang sama tidak diulang lewat susulan
-    alasan = _boleh_buka(a0, s, now) or lawan_btc30(s["arah"]) or crash_short(a0, s["arah"]) or (f"koin ini baru rugi dengan arah {'SHORT' if s['arah'] == 'LONG' else 'LONG'} dalam 24 jam, "
+    mg = minggu_long(s["arah"], now, a0)
+    alasan = _boleh_buka(a0, s, now) or lawan_btc30(s["arah"]) or crash_short(a0, s["arah"]) or mg or (f"koin ini baru rugi dengan arah {'SHORT' if s['arah'] == 'LONG' else 'LONG'} dalam 24 jam, "
                                          "sinyal balik arah seperti ini sering terombang-ambing (uji PF 0.24-0.38)" if balik_rugi(uid, s, now) else None)
     nm = _nama(uid)
     lp = "👑 LEGEND" if s.get("legend") else "🏎 IMORTAL LAMBO" if s.get("imortal") else {1: "💎 LAPIS 1", 2: "🔷 LAPIS 2", 3: "🟢 LAPIS 3"}[s["lapis"]]
@@ -859,6 +924,8 @@ def _entry_satu(uid, s, now, klien=None):
     if s.get("susulan"):
         lp += " SUSULAN (dulu PANTAU, lot x0.5)"
     if alasan:
+        if mg and alasan == mg:
+            _bayangan_minggu(uid, s, now)
         def f0(d):
             a = _akun(d, uid); a["kunci"] = (a["kunci"] + [kk])[-200:]; _catat(a, f"lewati {s['sym']} {s['arah']}{' susulan' if s.get('susulan') else ''}: {alasan}")
         ubah(f0)
@@ -1140,6 +1207,8 @@ def _ringkas(uid, a):
                 + f"Risiko: 👑 LEGEND {pf['legend']:g}%, 🏎 IMORTAL {pf['imortal']:g}%, 💎 LAPIS 1 {pf[1]:g}%, 🔷 LAPIS 2 {pf[2]:g}%, "
                 f"🟢 LAPIS 3 {pf[3]:g}%. Pengaman: rugi harian "
                 f"{harian(a):g}%, rem drawdown {BATAS['rem_dd']:g}%, order LIMIT IOC maks slippage {BATAS['slip_maks']:g}%.")
+    rows.append("🗓 LONG hari Minggu: " + ("<b>diambil</b> (QC 185 mati)" if a.get("minggu_ambil") or os.environ.get("QSE_MINGGU_LONG", "1") == "0"
+                else "<b>ditahan</b> (QC 185, rugi 6 dari 6 tahun di uji)"))
     rows.append("Atur lewat tombol di bawah pesan ini, atau menu 🤖 Auto Entry.")
     return "\n".join(rows)
 
@@ -1186,6 +1255,11 @@ def perintah(uid, args):
         a = _akun(_baca(), uid)
         return ("✅ Auto entry NYALA dalam mode " + ("🟢 LIVE." if a.get("live") else "🧪 SIMULASI (tanpa order). Pantau beberapa hari, lalu /auto live.")
                 + ("" if kunci(uid) or float(a.get("modal") or 0) >= 5 else "\n⚠️ Kunci API belum terbaca, simulasi memakai batas modal: isi /auto modal 40"))
+    if sub == "MINGGU":          # QC 185: saklar LONG hari Minggu per akun
+        ambil = len(args) > 1 and args[1] in ("AMBIL", "ON", "NYALA", "IZIN")
+        ubah(lambda d: (_akun(d, uid).update(minggu_ambil=ambil), _catat(_akun(d, uid), f"minggu {'ambil' if ambil else 'tahan'}")))
+        return ("🗓 LONG hari Minggu sekarang DIAMBIL. Aturan QC 185 mati untuk akun kamu." if ambil else
+                "🗓 LONG hari Minggu sekarang DITAHAN (QC 185). Sinyal yang dilewati tetap dicatat bayangan di menu 🔍 Kenapa belum entry.")
     if sub == "PAUSE":
         ubah(lambda d: (_akun(d, uid).update(pause=True), _catat(_akun(d, uid), "pause")))
         return "⏸ Auto entry PAUSE: tidak membuka posisi baru. Posisi yang jalan tetap dikawal."

@@ -49,7 +49,7 @@ def tes_semua():
     gagal = []
     t0 = time.time()
     for t in tes:
-        env = dict(os.environ, QSE_STATE_DIR=tempfile.mkdtemp(prefix="qse_uji_"))
+        env = dict(os.environ, QSE_STATE_DIR=tempfile.mkdtemp(prefix="qse_uji_"), QSE_MINGGU_LONG="0")          # QC 185: uji lama tidak tergantung hari
         env.pop("TELEGRAM_BOT_TOKEN", None); env.pop("ANTHROPIC_API_KEY", None)
         try:
             r = subprocess.run([sys.executable, os.path.basename(t)], cwd=os.path.dirname(t), env=env, capture_output=True, text=True, timeout=600)
