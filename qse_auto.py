@@ -101,10 +101,35 @@ PROFIL = {"AMAN": {1: 1.0, 2: 0.5, 3: 0.25, "legend": 3.0, "imortal": 1.5, "maks
           # DD 48/68/59/46 lawan 44/71/43/43. TIDAK lolos aturan (DD 12 bln +16 poin), dipasang sebagai profil pilihan atas permintaan user.
           "ALPHARD_MAX": {1: 1.0, 2: 0.5, 3: 0.25, "legend": 20.0, "imortal": 20.0, "maks": 1.5, "slot_besar": 999, "slot_biasa": 999, "slot_telat": 999,
                           "slot_trend": 999, "max_margin": True, "lev_paksa": 20, "crash_short": True, "iq_besar_mati": True, "telat_risiko": 2.0,
-                          "trend": True, "nama": "🚀 ALPHARD MAX (tanpa batas slot, entry sampai margin habis, 20x)"}}
+                          "trend": True, "nama": "🚀 ALPHARD MAX (tanpa batas slot, entry sampai margin habis, 20x)"},
+          # QC 186 🧠 ALPHARD + LOW IQ (run_v374-v376, pilihan user): sama dengan ALPHARD + LOW, tapi LEGEND/IMORTAL turun ke 10% kalau OTAK IQ
+          # menilai RENDAH (tidak pernah dinaikkan). Bedah v371: tahun buruk Nov25-Okt26 = LEGEND/IMORTAL menang 27% (tahun lain 48-56%).
+          # Dari 150 (data bangun ulang 192 koin): tahun seperti 2026 168 ke 222, seperti 2025 2.384 ke 1.930 (DD 47 ke 40%),
+          # jalan terus Jan25 1.394 ke 1.527 (DD 71 ke 66%). Dari 1.000: 2026 1.067 ke 1.507, 2025 17.077 ke 12.688, Jan25 9.301 ke 9.126 (DD 74 ke 65%).
+          # Varian 15% tanggung (Jan25 1.300). TIDAK lolos aturan 4 periode (latih turun), dipasang sebagai profil pilihan atas permintaan user.
+          "ALPHARD_IQ": {1: 1.0, 2: 0.5, 3: 0.25, "legend": 20.0, "imortal": 20.0, "maks": 1.5, "slot_besar": 2, "slot_biasa": 12, "slot_telat": 5, "crash_short": True,
+                         "iq_besar_mati": False, "iq_besar_rem": 0.5, "telat_risiko": 2.0, "trend": True,
+                         "nama": "🧠 ALPHARD + LOW IQ (sinyal besar 20%, turun ke 10% kalau OTAK IQ menilai lemah)"},
+          # QC 187 🚀🧠 ALPHARD MAX IQ (run_v380, permintaan user): ALPHARD MAX, tapi LEGEND/IMORTAL turun ke 5% kalau OTAK IQ RENDAH.
+          # Dari 150 lawan MAX: tahun buruk Th4 119 ke 200 (DD 76 ke 71%), 12 bln 87 ke 141, tahun bagus Th3 27.558 ke 27.551 (DD 48 ke 37%),
+          # Th2 131.664 ke 127.013, mulai Jan25 3.773 ke 4.425 (DD 77 ke 68%), 6 bln 186 ke 175, Th1 212.602 ke 142.437.
+          # Rem 10% lebih lemah di tahun buruk (Th4 159). TIDAK lolos aturan 4 periode (Th1 dan 6 bln turun), profil pilihan user.
+          "ALPHARD_MAX_IQ": {1: 1.0, 2: 0.5, 3: 0.25, "legend": 20.0, "imortal": 20.0, "maks": 1.5, "slot_besar": 999, "slot_biasa": 999, "slot_telat": 999,
+                             "slot_trend": 999, "max_margin": True, "lev_paksa": 20, "crash_short": True, "iq_besar_mati": False, "iq_besar_rem": 0.25,
+                             "telat_risiko": 2.0, "trend": True, "nama": "🚀🧠 ALPHARD MAX IQ (tanpa batas slot, 20x, sinyal besar turun ke 5% kalau IQ lemah)"},
+          # QC 188 🛡🚀 MAX AMAN (run_v380/v382, pilihan user): ALPHARD MAX IQ (rem IQ 5%) tapi LEGEND/IMORTAL maksimal 2 posisi.
+          # Dari 150, 1 Des 2025 - 9 Des 2026: 251 (+67%) lawan ALPHARD + LOW IQ 197, MAX IQ 140, MAX 86, ALPHARD + LOW 133, DD 55%.
+          # Modal 1.000: 1.680 (+68%). Th4 344 (LOW IQ 271), Th3 tahun bagus 5.185 (LOW IQ 5.278, MAX IQ 27.551), Jan25 1.905 (LOW IQ 1.527).
+          # QC 189 (run_v386-v388, pilihan user): IMORTAL di MAX AMAN turun 20% ke 10% (LEGEND tetap 20%). IMORTAL selalu lebih lemah
+          # dari LEGEND (rata R live: latih 0,87 lawan 1,57, 2025 0,66 lawan 1,14, tahun buruk 0,53 lawan 0,84). Modal 100, mesin keluar live:
+          # tahun buruk Des25-Des26 192 jadi 272 (DD 56% jadi 46%), Des24-Des25 1.586 jadi 2.147 (DD 36% jadi 25%), Jan25-skrg 1.551 jadi 3.064
+          # (DD 65% jadi 54%), 6 bln 124 jadi 186. Latih turun (67.770 jadi 18.406, 48.488 jadi 11.446, DD sama atau lebih kecil).
+          "ALPHARD_MAX_AMAN": {1: 1.0, 2: 0.5, 3: 0.25, "legend": 20.0, "imortal": 10.0, "maks": 1.5, "slot_besar": 2, "slot_biasa": 999, "slot_telat": 999,
+                               "slot_trend": 999, "max_margin": True, "lev_paksa": 20, "crash_short": True, "iq_besar_mati": False, "iq_besar_rem": 0.25,
+                               "telat_risiko": 2.0, "trend": True, "nama": "🛡🚀 MAX AMAN (MAX, 2 posisi besar, LEGEND 20% IMORTAL 10%, turun 4x kalau IQ lemah)"}}
 
 
-HARIAN = {"AMAN": 8.0, "SEDANG": 15.0, "AGRESIF": 25.0, "IMORTAL": 15.0, "ALPHARD": 45.0, "ALPHARD_LOW": 45.0, "ALPHARD_MAX": 45.0}
+HARIAN = {"AMAN": 8.0, "SEDANG": 15.0, "AGRESIF": 25.0, "IMORTAL": 15.0, "ALPHARD": 45.0, "ALPHARD_LOW": 45.0, "ALPHARD_MAX": 45.0, "ALPHARD_IQ": 45.0, "ALPHARD_MAX_IQ": 45.0, "ALPHARD_MAX_AMAN": 45.0}
 # QC 177 (run_v346): batas rugi harian per profil yang tidak pernah aktif di sejarah 2022-2026 (pengaman bencana murni).
 
 
@@ -423,6 +448,11 @@ def rencana(a, s, px, eq, info):
     if s.get("susulan"):          # QC 169: entry susulan PANTAU jadi LAPIS, belum teruji, lot setengah
         rp *= BATAS["susul_kali"]
     iq_nm, iq_k = iq_lot(s) if not (s.get("telat") or s.get("trend")) else ("", 1.0)
+    brem = bool(pf.get("iq_besar_rem")) and bool(s.get("legend") or s.get("imortal"))
+    if brem:          # QC 186: OTAK IQ di slot besar hanya boleh MENGECILKAN (RENDAH: 20% jadi 10%), tidak pernah x1.5
+        iq_nm, iq_k = ("RENDAH", 1.0) if iq_k < 1.0 else ("", 1.0)
+        if iq_nm:
+            rp *= pf["iq_besar_rem"]
     if pf.get("hanya_atas") or pf.get("tanpa_iq") or (pf.get("iq_besar_mati") and (s.get("legend") or s.get("imortal"))):          # QC 173/176
         iq_nm, iq_k = "", 1.0
     if iq_k != 1.0:          # QC 166 OTAK IQ (run_v310): x1.5 peluang menang tinggi, x0.5 rendah, jumlah sinyal sama
@@ -1299,14 +1329,33 @@ def perintah(uid, args):
         pil = args[1] if len(args) > 1 else ""
         pil = {"LOW": "AMAN", "MEDIUM": "SEDANG", "HIGH": "AGRESIF", "TINGGI": "AGRESIF", "RENDAH": "AMAN", "LAMBO": "IMORTAL", "STABIL": "IMORTAL",
                "ALPHARDLOW": "ALPHARD_LOW", "ALPHARD+": "ALPHARD_LOW", "ALPHARD+LOW": "ALPHARD_LOW", "ALPHARDPLUS": "ALPHARD_LOW",
-               "ALPHARDMAX": "ALPHARD_MAX", "MAX": "ALPHARD_MAX"}.get(pil, pil)
+               "ALPHARDMAX": "ALPHARD_MAX", "MAX": "ALPHARD_MAX", "ALPHARDIQ": "ALPHARD_IQ", "IQ": "ALPHARD_IQ", "ALPHARD+LOWIQ": "ALPHARD_IQ",
+               "ALPHARDMAXIQ": "ALPHARD_MAX_IQ", "MAXIQ": "ALPHARD_MAX_IQ", "MAXAMAN": "ALPHARD_MAX_AMAN", "AMANMAX": "ALPHARD_MAX_AMAN"}.get(pil, pil)
         if pil not in PROFIL:
-            return "Pilih: /auto risiko aman, sedang, agresif, imortal, alphard, alphardlow, atau alphardmax."
+            return "Pilih: /auto risiko aman, sedang, agresif, imortal, alphard, alphardlow, alphardiq, alphardmax, alphardmaxiq, atau maxaman."
         if pil == "ALPHARD_MAX":
             ubah(lambda d: _akun(d, uid).update(konfirm=dict(aksi="PROFIL", nilai=pil, t=now)))
             return ("🚀 ALPHARD MAX: sama seperti ALPHARD + LOW, tapi TANPA batas slot. Robot entry terus sampai margin habis, leverage 20x "
                     "(rugi per trade tetap sesuai SL). Uji 12 bulan dari 150: jadi 2.084 (ALPHARD + LOW di 20x: 1.962), 6 bulan 1.303 (731), "
                     "sekitar 5% lebih banyak trade. TAPI turun terdalam 12 bulan 59% (ALPHARD + LOW 43%). Tekan ✅ Ya dalam 30 detik.")
+        if pil == "ALPHARD_MAX_AMAN":
+            ubah(lambda d: _akun(d, uid).update(konfirm=dict(aksi="PROFIL", nilai=pil, t=now)))
+            return ("🛡🚀 MAX AMAN: slot LAPIS, TELAT dan TRENDLINE tanpa batas (entry sampai margin habis, 20x) seperti ALPHARD MAX, "
+                    "tapi LEGEND/IMORTAL maksimal 2 posisi. LEGEND 20%, IMORTAL 10% (QC 189), keduanya turun 4x kalau OTAK IQ menilai lemah. "
+                    "Uji modal 100 (mesin keluar live): tahun buruk Des 2025 - Des 2026 jadi 272, turun terdalam 46%. "
+                    "Tahun bagus Des 2024 - Des 2025 jadi 2.147, turun terdalam 25%. Tekan ✅ Ya dalam 30 detik.")
+        if pil == "ALPHARD_MAX_IQ":
+            ubah(lambda d: _akun(d, uid).update(konfirm=dict(aksi="PROFIL", nilai=pil, t=now)))
+            return ("🚀🧠 ALPHARD MAX IQ: sama dengan ALPHARD MAX (tanpa batas slot, entry sampai margin habis, 20x), tapi kalau OTAK IQ menilai "
+                    "sinyal besar LEMAH, risikonya turun dari 20% ke 5%. Uji dari 150: tahun buruk Nov25-Okt26 jadi 200 (MAX 119), tahun bagus "
+                    "Nov24-Okt25 jadi 27.551 (MAX 27.558), dua tahun Jan 2025 sampai sekarang 4.425 (MAX 3.773) dengan turun terdalam 68% (77%). "
+                    "Tekan ✅ Ya dalam 30 detik.")
+        if pil == "ALPHARD_IQ":
+            ubah(lambda d: _akun(d, uid).update(konfirm=dict(aksi="PROFIL", nilai=pil, t=now)))
+            return ("🧠 ALPHARD + LOW IQ: sama dengan ALPHARD + LOW (LEGEND/IMORTAL 20%, LAPIS 1/0.5/0.25%, TELAT 2%, TRENDLINE 1%), "
+                    "tapi kalau OTAK IQ menilai sinyal besar LEMAH, risikonya turun ke 10%. Uji dari 150: tahun buruk seperti 2026 jadi 222 "
+                    "(ALPHARD + LOW 168), tahun bagus seperti 2025 jadi 1.930 (2.384), dua tahun Jan 2025 sampai sekarang 1.527 (1.394) "
+                    "dengan turun terdalam 66% (71%). Tekan ✅ Ya dalam 30 detik.")
         if pil == "ALPHARD_LOW":
             ubah(lambda d: _akun(d, uid).update(konfirm=dict(aksi="PROFIL", nilai=pil, t=now)))
             return ("🚐 ALPHARD + LOW: 👑 LEGEND dan 🏎 IMORTAL risiko 20% (2 slot besar), LAPIS 1/2/3 risiko 1% / 0.5% / 0.25% (12 slot biasa). "

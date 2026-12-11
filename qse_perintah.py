@@ -14,7 +14,7 @@ LOCK_BOT = os.path.join(STATE_DIR, ".lock")
 
 
 
-VERSI_QC = "QC 185 (10 Des 2026)"
+VERSI_QC = "QC 189 (11 Des 2026)"
 
 
 def _scan_baris():
