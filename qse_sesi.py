@@ -200,6 +200,65 @@ def peringatan_hari_ini(now=None):
     return rows
 
 
+HARI_ID = ("Sen", "Sel", "Rab", "Kam", "Jum", "Sab", "Min")
+BULAN_ID = ("Jan", "Feb", "Mar", "Apr", "Mei", "Jun", "Jul", "Agu", "Sep", "Okt", "Nov", "Des")
+
+
+def hitung_buka(c, batas=15.0, n=400):
+    """QC 191: kapan filter crash BTC 30 hari terbuka. c = penutupan 4 jam berurutan (minimal 181). Harga pembanding 30 hari lagi sudah diketahui,
+    jadi tanggal bisa dihitung kalau harga BTC bertahan. Return dict(v, harga, batas_kini, datar, cepat, lama) dalam hari, None kalau data kurang.
+    Uji 121 pagi crash 2022-2026 jam 06:00 WIB: perkiraan 'datar' meleset maks 3 hari di 71% pagi (sampai 7 hari: 94%, 7-14 hari: 50%,
+    di atas 14 hari: 42%), tengahnya 0,5 hari. Rentang cepat-lama dari simulasi gejolak 30 hari memuat hari sebenarnya di 91% pagi."""
+    import numpy as np
+    c = np.asarray(c, float)
+    if len(c) < 181 or not np.isfinite(c[-181:]).all() or c[-181:].min() <= 0:
+        return None
+    k = 1 - batas / 100
+    p = c[-1]; th = k * c[-180:]          # th[h-1] = harga minimal supaya terbuka h candle lagi
+    def hari(w):
+        ok = w >= th
+        return np.where(ok.any(-1), ok.argmax(-1) + 1, 180) / 6
+    sd = float(np.diff(np.log(c[-181:])).std())
+    w = p * np.exp(np.cumsum(np.random.default_rng(7).normal(0, sd, (n, 180)), 1))
+    a, b = np.percentile(hari(w), (10, 90))
+    return dict(v=float((p / c[-181] - 1) * 100), harga=float(p), batas_kini=float(k * c[-181]), datar=float(hari(np.full(180, p))), cepat=float(a), lama=float(b))
+
+
+def _tgl_id(t):
+    g = time.gmtime(t + 7 * 3600)
+    return f"{HARI_ID[g.tm_wday]} {g.tm_mday} {BULAN_ID[g.tm_mon - 1]}"
+
+
+def tahan_crash(now=None):
+    """QC 191: blok laporan pagi. Kosong kalau BTC tidak sedang crash dan kemarin juga tidak."""
+    try:
+        import bybit_fetch as B
+        import qse_auto as AU
+        now = now or time.time()
+        df = B._raw("BTCUSDT", "240", 200)
+        c = df["close"].values[(df.index.values + 14400000) <= now * 1000].astype(float)
+        batas = AU.BATAS["btc30_lawan"]
+        h = hitung_buka(c, batas)
+        if not h:
+            return []
+        if h["v"] >= -batas:
+            if len(c) >= 187 and (c[-7] / c[-187] - 1) * 100 < -batas:
+                return ["<b>🟢 Filter crash BTC SUDAH TERBUKA</b>", f"• BTC 30 hari {h['v']:+.1f}%, di atas batas -{batas:g}%. Robot boleh entry lagi begitu ada sinyal."]
+            return []
+        rb = lambda x: f"{x:,.0f}".replace(",", ".")
+        yakin = "tinggi" if h["datar"] <= 7 else "sedang" if h["datar"] <= 14 else "rendah"
+        return ["<b>🔴 Robot MENAHAN entry: BTC masih crash</b>",
+                f"• BTC 30 hari <b>{h['v']:+.1f}%</b> (harga {rb(h['harga'])}). Robot jalan lagi kalau di atas -{batas:g}%.",
+                f"• Perkiraan mulai trade: <b>{_tgl_id(now + h['datar'] * 86400)}</b> (sekitar {max(1, round(h['datar']))} hari lagi) kalau harga BTC bertahan. Keyakinan {yakin}.",
+                f"• Rentang wajar: {_tgl_id(now + h['cepat'] * 86400)} sampai {_tgl_id(now + h['lama'] * 86400)}.",
+                f"• Lebih cepat: terbuka hari ini kalau BTC naik ke {rb(h['batas_kini'])} ({(h['batas_kini'] / h['harga'] - 1) * 100:+.1f}%). Kalau BTC turun lagi, tanggalnya mundur.",
+                "• Alasan: robot membandingkan harga sekarang dengan harga 30 hari lalu. Tiap hari harga pembanding bergeser, jadi filter bisa terbuka walau BTC diam. "
+                "Saat crash, LONG melawan tren dan SHORT sering kena pantulan. Di uji, entry di masa ini tidak menambah saldo."]
+    except Exception as _ex:
+        __import__("config").diam("qse_sesi.py:tahan_crash", _ex)
+        return []
+
+
 def teks(sesi="pagi", now=None):
     import bybit_fetch as B
     import qse_btcmap as BM
@@ -210,6 +269,7 @@ def teks(sesi="pagi", now=None):
     d1 = B._raw("BTCUSDT", "60", 60)
     d1 = d1[d1.index + JAM <= ms]
     blok = [f"<b>QSE v150 | {SESI_JUDUL.get(sesi, 'LAPORAN SESI')}</b>", "",
+            *([*tc, ""] if (tc := tahan_crash(now) if sesi == "pagi" else []) else []),
             "<b>1. Peta BTC</b>", BM.teks(p), "",
             "<b>2. Karakter sesi</b>", *karakter_sesi(d1, sesi, now), "",
             "<b>3. Rotasi dana</b>", *(rotasi(tk) or ["• Data belum tersedia"]), "",

@@ -403,6 +403,7 @@ def tombol_untuk(cmd, args, isi, uid=None, nama=""):
                  [("🚀 Alphard MAX (sampai saldo habis)", "c:/auto risiko alphardmax")],
                  [("🚀🧠 Alphard MAX IQ (MAX + rem IQ)", "c:/auto risiko alphardmaxiq")],
                  [("🛡🚀 MAX AMAN (tahun buruk tetap naik)", "c:/auto risiko maxaman")],
+                 [("🚀💎 MAX PRO (tanpa batas posisi, tambah saat untung)", "c:/auto risiko maxpro")],
                  [("⚙️ Lev 5x", "c:/auto lev 5"), ("⚙️ Lev 10x", "c:/auto lev 10"), ("⚙️ Lev 20x", "c:/auto lev 20")],
                  [("🧪 Simulasi", "c:/auto coba"), ("🟢 Live (uang asli)", "c:/auto live")],
                  [("✅ Ya, konfirmasi", "c:/auto ya"), ("📜 Riwayat", "c:/auto riwayat 10"), ("🔄 Segarkan", "c:/auto")],

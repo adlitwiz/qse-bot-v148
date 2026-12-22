@@ -126,10 +126,25 @@ PROFIL = {"AMAN": {1: 1.0, 2: 0.5, 3: 0.25, "legend": 3.0, "imortal": 1.5, "maks
           # (DD 65% jadi 54%), 6 bln 124 jadi 186. Latih turun (67.770 jadi 18.406, 48.488 jadi 11.446, DD sama atau lebih kecil).
           "ALPHARD_MAX_AMAN": {1: 1.0, 2: 0.5, 3: 0.25, "legend": 20.0, "imortal": 10.0, "maks": 1.5, "slot_besar": 2, "slot_biasa": 999, "slot_telat": 999,
                                "slot_trend": 999, "max_margin": True, "lev_paksa": 20, "crash_short": True, "iq_besar_mati": False, "iq_besar_rem": 0.25,
-                               "telat_risiko": 2.0, "trend": True, "nama": "🛡🚀 MAX AMAN (MAX, 2 posisi besar, LEGEND 20% IMORTAL 10%, turun 4x kalau IQ lemah)"}}
+                               "telat_risiko": 2.0, "trend": True, "nama": "🛡🚀 MAX AMAN (MAX, 2 posisi besar, LEGEND 20% IMORTAL 10%, turun 4x kalau IQ lemah)"},
+          # QC 190 🚀💎 MAX PRO (riset_qc190, pilihan user 22 Des 2026): LEGEND datang bergerombol, yang pertama paling lemah (uji +0,32R) dan yang
+          # ke-9 ke atas paling kuat (+1,79R). Batas 2 posisi menghabiskan slot di yang lemah. Jadi: tanpa batas posisi besar, LEGEND 10%,
+          # IMORTAL 5%, total risiko awal semua posisi terbuka maks 40% modal (tanpa ini pernah menumpuk 89%), 20 order per jam.
+          # Modal 100, batas order live ikut dihitung, lawan MAX AMAN (6 order per jam): Jan25-skrg 5.864 DD 38% lawan 1.776 DD 64%,
+          # 12 bln 320 DD 38% lawan 177 DD 55%, 6 bln 244 DD 33% lawan 164 DD 44%, Th3 4.756 DD 18% lawan 3.783 DD 29%.
+          # Latih: Th1 12.051 lawan 14.049, Th2 5.092 lawan 11.275 (saldo turun, DD 13/16% lawan 22/27%).
+          "ALPHARD_MAX_PRO": {1: 1.0, 2: 0.5, 3: 0.25, "legend": 10.0, "imortal": 5.0, "maks": 1.5, "slot_besar": 999, "slot_biasa": 999, "slot_telat": 999,
+                              "slot_trend": 999, "max_margin": True, "lev_paksa": 20, "crash_short": True, "iq_besar_mati": False, "iq_besar_rem": 0.25,
+                              "telat_risiko": 2.0, "trend": True, "risiko_total": 40.0, "order_jam": 20,
+                              # QC 191 (tunggal395/tunggal2): LEGEND/IMORTAL LONG yang sudah +1R (TP 20% kena, SL di entry) ditambah 0.5x lot awal.
+                              # Jan25-skrg 5.864 jadi 9.613 (DD 38 jadi 41%), Th3 4.756 jadi 9.906 (18%), Th1 12.051 jadi 18.475 (13%), Th2 5.092
+                              # jadi 7.710 (16%), 12 bln 320 jadi 334 (DD 38 jadi 40%), 6 bln 244 jadi 260 (33 jadi 38%). Mulai 14 bulan berbeda
+                              # jalan 12 bulan: saldo lebih besar di 14 dari 14, median 912 jadi 1.263. Lot 1x ditolak (DD 44%).
+                              "tambah_lot": 0.5,
+                              "nama": "🚀💎 MAX PRO (tanpa batas posisi, LEGEND 10% IMORTAL 5%, total risiko maks 40%, tambah lot saat untung)"}}
 
 
-HARIAN = {"AMAN": 8.0, "SEDANG": 15.0, "AGRESIF": 25.0, "IMORTAL": 15.0, "ALPHARD": 45.0, "ALPHARD_LOW": 45.0, "ALPHARD_MAX": 45.0, "ALPHARD_IQ": 45.0, "ALPHARD_MAX_IQ": 45.0, "ALPHARD_MAX_AMAN": 45.0}
+HARIAN = {"AMAN": 8.0, "SEDANG": 15.0, "AGRESIF": 25.0, "IMORTAL": 15.0, "ALPHARD": 45.0, "ALPHARD_LOW": 45.0, "ALPHARD_MAX": 45.0, "ALPHARD_IQ": 45.0, "ALPHARD_MAX_IQ": 45.0, "ALPHARD_MAX_AMAN": 45.0, "ALPHARD_MAX_PRO": 45.0}
 # QC 177 (run_v346): batas rugi harian per profil yang tidak pernah aktif di sejarah 2022-2026 (pengaman bencana murni).
 
 
@@ -404,6 +419,12 @@ def _hari_wib(t=None):
     return time.strftime("%Y-%m-%d", time.gmtime((t or time.time()) + 7 * 3600))
 
 
+def risiko_terbuka(a):
+    """QC 190: jumlah risiko awal (USDT) semua posisi auto yang masih terbuka. Posisi lama tanpa risk0 dihitung dari qty0 x jarak SL awal."""
+    return sum(float(p.get("risk0") or float(p.get("qty0") or 0) * abs(float(p.get("entry") or 0) - float(p.get("sl") or p.get("entry") or 0)))
+               for p in (a.get("posisi") or {}).values())
+
+
 def rencana(a, s, px, eq, info):
     """Ukuran order dari modal, risiko lapis, jarak SL, dan batas leverage. Return (dict rencana, None) atau (None, alasan)."""
     L = s["arah"] == "LONG"
@@ -459,6 +480,11 @@ def rencana(a, s, px, eq, info):
         rp = min(rp * iq_k, BATAS["iq_maks"])
     if pk > 0 and eq > 0 and (1 - eq / pk) * 100 > pf.get("rem", BATAS["rem_dd"]):
         rp *= 0.5
+    if pf.get("risiko_total"):          # QC 190: total risiko awal semua posisi terbuka dibatasi, sisa jatah kecil = lot dikecilkan
+        sisa = pf["risiko_total"] - risiko_terbuka(a) / modal * 100
+        if sisa < 0.05:
+            return None, f"total risiko posisi terbuka sudah {pf['risiko_total']:g}% modal, tunggu ada posisi tutup"
+        rp = min(rp, sisa)
     risiko_usd = modal * rp / 100
     qty = risiko_usd / jarak
     lev_user = min(int(a.get("lev") or 1), int(info["lev_maks"]), BATAS["lev_maks_mutlak"])
@@ -558,7 +584,7 @@ def _boleh_buka(a, s, now):
         return "koin ini sudah dipegang bot"
     if now - float(a.get("koin_t", {}).get(s["sym"], 0)) < BATAS["jeda_koin_jam"] * 3600:
         return f"koin ini baru dibuka kurang dari {BATAS['jeda_koin_jam']} jam lalu"
-    if len([t for t in a.get("order_t", []) if now - t < 3600]) >= BATAS["order_per_jam"]:
+    if len([t for t in a.get("order_t", []) if now - t < 3600]) >= pf_.get("order_jam", BATAS["order_per_jam"]):
         return "batas order per jam"
     h = a.get("hari", {})
     if h.get("tgl") == _hari_wib(now) and h.get("stop"):
@@ -1051,7 +1077,7 @@ def _entry_satu(uid, s, now, klien=None):
     def f4(d):
         a = _akun(d, uid)
         a["posisi"][link] = dict(sym=s["sym"], arah=s["arah"], side=side, qty0=qty, entry=avg, sl=float(sl_t), idx=idx, t=int(now),
-                                 lapis=s["lapis"], telat=bool(s.get("telat")), trend=bool(s.get("trend")), besar=bool(s.get("legend") or s.get("imortal")), mg=round(qty * avg / max(rc["lev"], 1), 4), ledger=lid, tp_id=tp_id, step=info["step"], tick=info["tick"])
+                                 lapis=s["lapis"], telat=bool(s.get("telat")), trend=bool(s.get("trend")), besar=bool(s.get("legend") or s.get("imortal")), mg=round(qty * avg / max(rc["lev"], 1), 4), risk0=round(qty * abs(avg - float(sl_t)), 6), ledger=lid, tp_id=tp_id, step=info["step"], tick=info["tick"])
         _catat(a, f"ENTRY {s['sym']} {s['arah']} qty {qty:g} di {avg:g}")
     ubah(f4)
     return (f"🤖 <b>AUTO ENTRY {nm}</b> ✅\n{teks_rc.replace('qty ' + _fmt(rc['qty'], info['step']), 'qty ' + _fmt(qty, info['step']))}\n"
@@ -1108,11 +1134,62 @@ def _ledger(uid):
     return SY._baca(SY._path_uid(str(uid)))
 
 
+TAMBAH = dict(min_r=0.85, maks_r=1.5, jam=4, coba=3)          # QC 191: jendela harga (R dari entry), umur sejak +1R, jumlah percobaan
+
+
+def _tambah_lot(uid, a, link, ps, p, it, k, now, av):
+    """QC 191: LEGEND/IMORTAL LONG yang TP 20%-nya sudah kena dan SL Bybit sudah di entry ditambah lot (profil tambah_lot x lot awal), sekali saja.
+    Kalau pencatatan gagal, _kawal menjual kelebihan lot di menit berikutnya, jadi posisi tidak pernah membesar diam-diam. Return teks atau ''."""
+    w = float(profil(a).get("tambah_lot") or 0)
+    if not w or not ps.get("besar") or ps.get("side") != "Buy" or ps.get("tq") or int(ps.get("tcoba") or 0) >= TAMBAH["coba"]:
+        return ""
+    if not a.get("aktif") or a.get("pause") or a.get("hari", {}).get("stop"):
+        return ""
+    tts = float(it.get("tps_ts") or 0); tts = tts / 1000 if tts > 1e11 else tts
+    if not tts or now - tts > TAMBAH["jam"] * 3600:
+        return ""
+    e, sl0, sl_ex = float(ps["entry"]), float(ps["sl"]), float(p.get("stopLoss") or 0)
+    rk = e - sl0
+    if rk <= 0 or sl_ex < e - max(ps["tick"], 0.05 * rk):          # SL Bybit belum di entry: tunggu
+        return ""
+    px = float(p.get("markPrice") or 0) or harga_bybit(ps["sym"], getattr(k, "S", None))
+    if not (e + TAMBAH["min_r"] * rk <= px <= e + TAMBAH["maks_r"] * rk):
+        return ""
+    info = info_koin(ps["sym"], getattr(k, "S", None))
+    q = _bulat_bawah(ps["qty0"] * w, ps["step"])
+    lev = max(float(p.get("leverage") or 20), 1)
+    if q < info["qmin"] or q * px < max(info["nmin"], 5.0) or q * px / lev > av * 0.95:
+        return ""
+    n = int(ps.get("tcoba") or 0) + 1
+    ubah(lambda d: _akun(d, uid)["posisi"][link].update(tcoba=n))          # dicatat SEBELUM order supaya tidak pernah dobel
+    lama = float(p["size"])
+    k.order(symbol=ps["sym"], side="Buy", orderType="Limit", qty=_fmt(q, ps["step"]), price=_fmt_px(px * (1 + BATAS["slip_maks"] / 100), ps["tick"]),
+            timeInForce="IOC", orderLinkId=f"{link}t{n}")
+    time.sleep(1.0)
+    baru = next((x for x in k.posisi(ps["sym"]) if x.get("side") == "Buy"), None)
+    tq = round(float(baru["size"]) - lama, 10) if baru else 0.0
+    if tq < ps["step"] * 0.5:
+        return ""
+    if float(baru.get("stopLoss") or 0) <= 0:          # SL wajib menjaga seluruh lot
+        try:
+            k.pasang_sl(ps["sym"], _fmt_px(max(sl_ex, e), ps["tick"]), int(baru.get("positionIdx") or ps["idx"]))
+        except BybitError as ex:
+            k.order(symbol=ps["sym"], side="Sell", orderType="Market", qty=_fmt(tq, ps["step"]), reduceOnly=True)
+            return f"⚠️ <b>AUTO {_nama(uid)}</b> · lot tambahan {ps['sym']} dibatalkan karena SL gagal dipasang ({ex.kode})."
+    def ft(d):
+        z = _akun(d, uid)
+        z["posisi"][link].update(tq=tq, tsisa=float(it.get("sisa", 1.0)) or 1.0, mg=round(float(z["posisi"][link].get("mg") or 0) + tq * px / lev, 4))
+        _catat(z, f"TAMBAH {ps['sym']} LONG qty {tq:g} di {px:g}")
+    ubah(ft)
+    ps.update(tq=tq, tsisa=float(it.get("sisa", 1.0)) or 1.0)
+    return (f"➕ <b>AUTO {_nama(uid)}</b> · {ps['sym']} LONG sudah +{(px - e) / rk:.1f}R, lot ditambah {tq:g} di {px:g}. SL semua lot tetap di harga entry awal.")
+
+
 def _kawal(uid, k):
     out = []
     nm = _nama(uid)
     now = time.time()
-    eq, _ = k.ekuitas()
+    eq, av_ = k.ekuitas()
     def fh(d):
         a = _akun(d, uid); h = a["hari"]; tg = _hari_wib(now)
         if h.get("tgl") != tg:
@@ -1166,7 +1243,8 @@ def _kawal(uid, k):
                 out.append(f"⚠️ <b>AUTO {nm}</b> · gagal menutup {ps['sym']} ({ex.kode}). Akan dicoba lagi menit berikutnya.")
             continue
         # sisa posisi mengikuti catatan (TP sebagian dari robot)
-        target = ps["qty0"] * float(it.get("sisa", 1.0))
+        sisa_ = float(it.get("sisa", 1.0))
+        target = ps["qty0"] * sisa_ + float(ps.get("tq") or 0) * min(1.0, sisa_ / float(ps.get("tsisa") or 1.0))          # QC 191: lot tambahan ikut porsi
         lebih = _bulat_bawah(size - target, ps["step"])
         if lebih >= ps["step"] and lebih > 0 and size - lebih > 0:
             try:
@@ -1188,6 +1266,13 @@ def _kawal(uid, k):
                         out.append(f"🚨 <b>AUTO {nm}: {ps['sym']} TANPA SL</b> di Bybit dan gagal dipasang ({ex.kode}). Cek Bybit sekarang.")
                     else:
                         __import__("config").diam("qse_auto.py:geser_sl", ex)
+        if lebih < ps["step"]:          # QC 191: hanya kalau TP 20% sudah benar-benar terisi
+            try:
+                t_ = _tambah_lot(uid, a, link, ps, p, it, k, now, av_)
+                if t_:
+                    out.append(t_)
+            except Exception as ex:
+                __import__("config").diam("qse_auto.py:tambah_lot", ex)
     if selesai:
         def fs(d):
             a2 = _akun(d, uid)
@@ -1330,14 +1415,22 @@ def perintah(uid, args):
         pil = {"LOW": "AMAN", "MEDIUM": "SEDANG", "HIGH": "AGRESIF", "TINGGI": "AGRESIF", "RENDAH": "AMAN", "LAMBO": "IMORTAL", "STABIL": "IMORTAL",
                "ALPHARDLOW": "ALPHARD_LOW", "ALPHARD+": "ALPHARD_LOW", "ALPHARD+LOW": "ALPHARD_LOW", "ALPHARDPLUS": "ALPHARD_LOW",
                "ALPHARDMAX": "ALPHARD_MAX", "MAX": "ALPHARD_MAX", "ALPHARDIQ": "ALPHARD_IQ", "IQ": "ALPHARD_IQ", "ALPHARD+LOWIQ": "ALPHARD_IQ",
-               "ALPHARDMAXIQ": "ALPHARD_MAX_IQ", "MAXIQ": "ALPHARD_MAX_IQ", "MAXAMAN": "ALPHARD_MAX_AMAN", "AMANMAX": "ALPHARD_MAX_AMAN"}.get(pil, pil)
+               "ALPHARDMAXIQ": "ALPHARD_MAX_IQ", "MAXIQ": "ALPHARD_MAX_IQ", "MAXAMAN": "ALPHARD_MAX_AMAN", "AMANMAX": "ALPHARD_MAX_AMAN",
+               "MAXPRO": "ALPHARD_MAX_PRO", "PRO": "ALPHARD_MAX_PRO", "QC190": "ALPHARD_MAX_PRO"}.get(pil, pil)
         if pil not in PROFIL:
-            return "Pilih: /auto risiko aman, sedang, agresif, imortal, alphard, alphardlow, alphardiq, alphardmax, alphardmaxiq, atau maxaman."
+            return "Pilih: /auto risiko aman, sedang, agresif, imortal, alphard, alphardlow, alphardiq, alphardmax, alphardmaxiq, maxaman, atau maxpro."
         if pil == "ALPHARD_MAX":
             ubah(lambda d: _akun(d, uid).update(konfirm=dict(aksi="PROFIL", nilai=pil, t=now)))
             return ("🚀 ALPHARD MAX: sama seperti ALPHARD + LOW, tapi TANPA batas slot. Robot entry terus sampai margin habis, leverage 20x "
                     "(rugi per trade tetap sesuai SL). Uji 12 bulan dari 150: jadi 2.084 (ALPHARD + LOW di 20x: 1.962), 6 bulan 1.303 (731), "
                     "sekitar 5% lebih banyak trade. TAPI turun terdalam 12 bulan 59% (ALPHARD + LOW 43%). Tekan ✅ Ya dalam 30 detik.")
+        if pil == "ALPHARD_MAX_PRO":
+            ubah(lambda d: _akun(d, uid).update(konfirm=dict(aksi="PROFIL", nilai=pil, t=now)))
+            return ("🚀💎 MAX PRO (QC 191): tanpa batas jumlah posisi, 20x. LEGEND 10%, IMORTAL 5% (turun 4x kalau OTAK IQ menilai lemah), "
+                    "LAPIS 1/0.5/0.25%, TELAT 2%, TRENDLINE 1%. Total risiko semua posisi terbuka maksimal 40% modal, 20 order per jam. "
+                    "LEGEND/IMORTAL LONG yang sudah +1R ditambah setengah lot, SL semua lot di entry (QC 191). "
+                    "Uji modal 100: 12 bulan terakhir jadi 334, turun terdalam 40%. Jan 2025 sampai sekarang jadi 9.613, turun terdalam 41%. "
+                    "Bulan terburuk sekitar -20%. Tekan ✅ Ya dalam 30 detik.")
         if pil == "ALPHARD_MAX_AMAN":
             ubah(lambda d: _akun(d, uid).update(konfirm=dict(aksi="PROFIL", nilai=pil, t=now)))
             return ("🛡🚀 MAX AMAN: slot LAPIS, TELAT dan TRENDLINE tanpa batas (entry sampai margin habis, 20x) seperti ALPHARD MAX, "
