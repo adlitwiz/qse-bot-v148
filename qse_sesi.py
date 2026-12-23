@@ -229,6 +229,20 @@ def _tgl_id(t):
     return f"{HARI_ID[g.tm_wday]} {g.tm_mday} {BULAN_ID[g.tm_mon - 1]}"
 
 
+def ringkas_buka(now=None):
+    """QC 192: (harga BTC yang membuka filter sekarang, tanggal perkiraan) selama BTC crash, None kalau tidak crash atau data gagal."""
+    try:
+        import bybit_fetch as B
+        import qse_auto as AU
+        now = now or time.time()
+        df = B._raw("BTCUSDT", "240", 200)
+        h = hitung_buka(df["close"].values[(df.index.values + 14400000) <= now * 1000].astype(float), AU.BATAS["btc30_lawan"])
+        return (h["batas_kini"], _tgl_id(now + h["datar"] * 86400)) if h and h["v"] < -AU.BATAS["btc30_lawan"] else None
+    except Exception as _ex:
+        __import__("config").diam("qse_sesi.py:ringkas_buka", _ex)
+        return None
+
+
 def tahan_crash(now=None):
     """QC 191: blok laporan pagi. Kosong kalau BTC tidak sedang crash dan kemarin juga tidak."""
     try:

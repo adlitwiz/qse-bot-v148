@@ -5673,7 +5673,15 @@ def sinyal_jalur(jam=False, hanya_lapis=False):
         except Exception as _ex:
             __import__("config").diam("qse_saya.py:auto_susul", _ex)
     if hanya_lapis:          # QC 157 /elit: hanya sinyal terkuat (LAPIS 1, 2, 3) yang masih valid di harga sekarang
-        kartu = [f"{ST.medali(i)} <b>ELIT {i}</b>\n{x}" for i, (p, _, x) in enumerate([z for z in kartu if rk_(z[2])], 1)]
+        def rb_(x):          # QC 192: status robot di tiap kartu
+            try:
+                import qse_auto as AU_r
+                b_ = AU_r.baris_robot(*QE_s._sym_arah(x))
+                return b_ + "\n" if b_ else ""
+            except Exception as _ex:
+                __import__("config").diam("qse_saya.py:baris_robot", _ex)
+                return ""
+        kartu = [f"{ST.medali(i)} <b>ELIT {i}</b>\n{rb_(x)}{x}" for i, (p, _, x) in enumerate([z for z in kartu if rk_(z[2])], 1)]
         if not kartu:
             return ("💎 <b>SINYAL ELIT</b>\nBelum ada sinyal 💎 LAPIS 1, 🔷 LAPIS 2, atau 🟢 LAPIS 3 yang masih valid di harga sekarang. "
                     "Semua jalur sudah dicek. Sinyal baru dicek tiap candle 4J tutup: 03, 07, 11, 15, 19, 23 WIB.")

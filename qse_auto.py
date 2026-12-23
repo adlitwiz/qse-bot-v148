@@ -757,6 +757,37 @@ def lawan_btc30(arah):
     return None
 
 
+def baris_robot(sym, arah, now=None):
+    """QC 192: satu baris status robot untuk kartu di menu /elit dan daftar sinyal, supaya 'AMBIL' di kartu tidak dikira robot sudah masuk.
+    Return '' kalau tidak ada akun auto yang aktif."""
+    now = now or time.time()
+    ak = {u: a for u, a in _baca().items() if isinstance(a, dict) and a.get("aktif")}
+    if not ak:
+        return ""
+    buka = [_nama(u) for u, a in ak.items() if any(p.get("sym") == sym and p.get("arah") == arah for p in (a.get("posisi") or {}).values())]
+    if buka:
+        return f"🤖 <b>Robot SUDAH ENTRY</b> ({', '.join(buka)})"
+    al = lawan_btc30(arah)
+    if not al:
+        c = [crash_short(a, arah) for a in ak.values()]
+        al = c[0] if all(c) else None
+    if al:
+        t = f"🤖 <b>Robot MENAHAN</b>, tidak entry otomatis: {al}."
+        r = __import__("qse_sesi").ringkas_buka(now) if (btc30() or 0) < 0 else None
+        if r:
+            t += f" Terbuka kalau BTC ke {r[0]:,.0f}".replace(",", ".") + f", atau sekitar {r[1]} kalau BTC bertahan."
+        if arah == "LONG":
+            t += " Uji: LONG saat BTC turun lebih dari 20% rata -0,73R (8 trade)." if (btc30() or 0) < -20 else ""
+        return t
+    for a in ak.values():          # alasan terakhir dari catatan robot, maksimal 8 jam
+        for t0, x in reversed(a.get("log") or []):
+            if now - float(t0) > 8 * 3600:
+                break
+            if str(x).startswith((f"lewati {sym} {arah}", f"dilihat {sym} {arah}")):
+                return "🤖 <b>Robot MELEWATKAN</b>: " + str(x).split(": ", 1)[-1]
+    return "🤖 Robot hanya entry saat kartu baru keluar di awal candle 4J. Sinyal di daftar ini tidak dibuka ulang."
+
+
 def telat_cocok(skor, geser, m72):
     """QC 171 TELAT PULLBACK (riset/upgrade/run_v321-v323). Sinyal 1-2 candle 4J lalu, masih valid di harga sekarang, skor dihitung
     ulang sekarang >= 70, harga turun dari entry sinyal lebih dari 0.2R (dip), dan koin bergerak melawan sinyal 72 jam terakhir.
