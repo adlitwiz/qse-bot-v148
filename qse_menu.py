@@ -408,7 +408,8 @@ def tombol_untuk(cmd, args, isi, uid=None, nama=""):
                  [("🧪 Simulasi", "c:/auto coba"), ("🟢 Live (uang asli)", "c:/auto live")],
                  [("✅ Ya, konfirmasi", "c:/auto ya"), ("📜 Riwayat", "c:/auto riwayat 10"), ("🔄 Segarkan", "c:/auto")],
                  [("🔍 Kenapa belum entry", "c:/auto kenapa")],
-                 [("🗓 LONG Minggu: tahan", "c:/auto minggu tahan"), ("🗓 LONG Minggu: ambil", "c:/auto minggu ambil")]]
+                 [("🗓 LONG Minggu: tahan", "c:/auto minggu tahan"), ("🗓 LONG Minggu: ambil", "c:/auto minggu ambil")],
+                 [("🪂 SHORT crash: nyala", "c:/auto pantul nyala"), ("🪂 SHORT crash: mati", "c:/auto pantul mati")]]
     elif cmd in ("/x", "/sharex"):          # QC 179 Share X lewat tombol
         extra = [[("❓ Tanya dulu", "c:/x tanya"), ("⚡ Otomatis", "c:/x otomatis"), ("⏹ Mati", "c:/x mati")],
                  [("🧪 Simulasi", "c:/x simulasi"), ("🟢 Live (posting asli)", "y:/x live")],

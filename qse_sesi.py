@@ -261,7 +261,8 @@ def tahan_crash(now=None):
             return []
         rb = lambda x: f"{x:,.0f}".replace(",", ".")
         yakin = "tinggi" if h["datar"] <= 7 else "sedang" if h["datar"] <= 14 else "rendah"
-        return ["<b>🔴 Robot MENAHAN entry: BTC masih crash</b>",
+        pt = any(isinstance(x, dict) and x.get("aktif") and AU.pantul_nyala(x) for x in AU._baca().values())          # QC 193
+        return ["<b>🔴 Robot MENAHAN entry: BTC masih crash</b>"] + (["• Yang tetap jalan: 🪂 SHORT pantulan crash (1%, maks 3 posisi)."] if pt else []) + [
                 f"• BTC 30 hari <b>{h['v']:+.1f}%</b> (harga {rb(h['harga'])}). Robot jalan lagi kalau di atas -{batas:g}%.",
                 f"• Perkiraan mulai trade: <b>{_tgl_id(now + h['datar'] * 86400)}</b> (sekitar {max(1, round(h['datar']))} hari lagi) kalau harga BTC bertahan. Keyakinan {yakin}.",
                 f"• Rentang wajar: {_tgl_id(now + h['cepat'] * 86400)} sampai {_tgl_id(now + h['lama'] * 86400)}.",

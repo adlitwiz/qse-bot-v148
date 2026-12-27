@@ -46,6 +46,8 @@ BATAS = dict(
     slot_telat=2,             # QC 171: slot khusus TELAT PULLBACK (run_v323)
     slot_trend=5,             # QC 182 (run_v357): slot khusus TEMBUS TRENDLINE 4J (QC 180: 3), hanya profil yang diuji (ALPHARD + LOW)
     trend_risiko=1.0,         # QC 180: risiko % per trade TEMBUS TRENDLINE (pilihan uji: 1% slot 3)
+    pantul_risiko=1.0,        # QC 193: risiko % per trade PANTULAN CRASH
+    pantul_maks=3,            # QC 193: jumlah posisi PANTULAN CRASH sekaligus
     telat_maks=2.0,           # QC 171: risiko maksimum TELAT PULLBACK (diuji 2%)           # QC 169: pengali risiko entry susulan (sinyal PANTAU yang berubah jadi LAPIS di daftar per jam)              # QC 166: risiko maksimum satu posisi setelah pengali OTAK IQ x1.5
     slot_atas=2,              # QC 161 run_v297: +2 slot khusus 👑 LEGEND dan 🏎 IMORTAL saat 6 slot penuh (12 bulan 583 jadi 636, DD 29% jadi 31%)
     rugi_harian=8.0,          # % ekuitas awal hari (WIB). Pengaman bencana: tidak membuka posisi baru sampai besok. QC 177: per profil
@@ -141,7 +143,12 @@ PROFIL = {"AMAN": {1: 1.0, 2: 0.5, 3: 0.25, "legend": 3.0, "imortal": 1.5, "maks
                               # jadi 7.710 (16%), 12 bln 320 jadi 334 (DD 38 jadi 40%), 6 bln 244 jadi 260 (33 jadi 38%). Mulai 14 bulan berbeda
                               # jalan 12 bulan: saldo lebih besar di 14 dari 14, median 912 jadi 1.263. Lot 1x ditolak (DD 44%).
                               "tambah_lot": 0.5,
-                              "nama": "🚀💎 MAX PRO (tanpa batas posisi, LEGEND 10% IMORTAL 5%, total risiko maks 40%, tambah lot saat untung)"}}
+                              # QC 193 (riset_qc193): tambah lot juga di LAPIS dan TELAT (R saat ditambah, x lot awal), plus SHORT PANTULAN CRASH 1% maks 3
+                              # posisi. Modal 100, funding dihitung: 12 bln 311 jadi 423 (DD 41 tetap), Jan25-skrg 8.799 jadi 11.168 (42 jadi 41%),
+                              # 6 bln 253 jadi 257 (38%), Th1 17.749 jadi 25.288, Th2 7.235 jadi 9.868 (17 jadi 19%), Th3 9.433 jadi 9.059 (18 jadi 22%).
+                              "tambah_lain": {("LAPIS", "LONG"): (1.0, 1.0), ("LAPIS", "SHORT"): (2.0, 0.5), ("TELAT", "LONG"): (1.0, 0.5), ("TELAT", "SHORT"): (1.0, 0.5)},
+                              "pantul": True,
+                              "nama": "🚀💎 MAX PRO (tanpa batas posisi, LEGEND 10% IMORTAL 5%, total risiko maks 40%, tambah lot saat untung, SHORT pantulan crash)"}}
 
 
 HARIAN = {"AMAN": 8.0, "SEDANG": 15.0, "AGRESIF": 25.0, "IMORTAL": 15.0, "ALPHARD": 45.0, "ALPHARD_LOW": 45.0, "ALPHARD_MAX": 45.0, "ALPHARD_IQ": 45.0, "ALPHARD_MAX_IQ": 45.0, "ALPHARD_MAX_AMAN": 45.0, "ALPHARD_MAX_PRO": 45.0}
@@ -341,6 +348,9 @@ class Klien:
         self.panggil("POST", "/v5/position/trading-stop", {"category": "linear", "symbol": sym, "tpslMode": "Full",
                                                            "stopLoss": str(sl), "slTriggerBy": "MarkPrice", "positionIdx": idx})
 
+    def pasang_tp(self, sym, tp, idx):          # QC 193
+        self.panggil("POST", "/v5/position/trading-stop", {"category": "linear", "symbol": sym, "tpslMode": "Full", "takeProfit": str(tp), "positionIdx": idx})
+
     def batal_semua(self, sym):
         try:
             self.panggil("POST", "/v5/order/cancel-all", {"category": "linear", "symbol": sym})
@@ -466,9 +476,11 @@ def rencana(a, s, px, eq, info):
         rp = min(pf.get("telat_risiko") or pf[1], BATAS["telat_maks"])
     if s.get("trend"):          # QC 180 TEMBUS TRENDLINE: risiko tetap 1% seperti uji run_v350, tanpa IQ
         rp = BATAS["trend_risiko"]
+    if s.get("pantul"):          # QC 193 PANTULAN CRASH: risiko tetap, tanpa IQ
+        rp = BATAS["pantul_risiko"]
     if s.get("susulan"):          # QC 169: entry susulan PANTAU jadi LAPIS, belum teruji, lot setengah
         rp *= BATAS["susul_kali"]
-    iq_nm, iq_k = iq_lot(s) if not (s.get("telat") or s.get("trend")) else ("", 1.0)
+    iq_nm, iq_k = iq_lot(s) if not (s.get("telat") or s.get("trend") or s.get("pantul")) else ("", 1.0)
     brem = bool(pf.get("iq_besar_rem")) and bool(s.get("legend") or s.get("imortal"))
     if brem:          # QC 186: OTAK IQ di slot besar hanya boleh MENGECILKAN (RENDAH: 20% jadi 10%), tidak pernah x1.5
         iq_nm, iq_k = ("RENDAH", 1.0) if iq_k < 1.0 else ("", 1.0)
@@ -490,6 +502,8 @@ def rencana(a, s, px, eq, info):
     lev_user = min(int(a.get("lev") or 1), int(info["lev_maks"]), BATAS["lev_maks_mutlak"])
     if pf.get("lev_paksa"):          # QC 184 ALPHARD MAX: leverage tetap seperti uji (20x), dibatasi maks koin
         lev_user = min(int(pf["lev_paksa"]), int(info["lev_maks"]), BATAS["lev_maks_mutlak"])
+    if s.get("pantul"):          # QC 193: SL lebar, leverage kecil supaya harga likuidasi selalu di luar SL
+        lev_user = max(1, min(lev_user, int(0.6 * px / jarak)))
     jatah_margin = modal / (pf.get("posisi") or (BATAS["maks_posisi"] + BATAS["slot_atas"]))          # 8 slot total (ALPHARD 2), margin tidak pernah melebihi modal
     if pf.get("max_margin"):          # QC 184 ALPHARD MAX: tanpa jatah per slot, satu posisi boleh memakai sampai seluruh saldo sebagai margin
         jatah_margin = modal
@@ -548,6 +562,11 @@ def _boleh_buka(a, s, now):
     if a.get("pause"):
         return "bot di-pause"
     atas = bool(s.get("legend") or s.get("imortal"))
+    if s.get("pantul"):          # QC 193
+        if not pantul_nyala(a):
+            return "PANTULAN CRASH mati untuk akun ini"
+        if sum(1 for p in a.get("posisi", {}).values() if p.get("pantul")) >= BATAS["pantul_maks"]:
+            return f"slot PANTULAN CRASH sudah {BATAS['pantul_maks']}"
     if profil(a).get("posisi") and len(a.get("posisi", {})) >= profil(a)["posisi"]:          # QC 173 ALPHARD
         return f"profil {profil(a)['nama']}: sudah {profil(a)['posisi']} posisi"
     pf_ = profil(a)
@@ -559,6 +578,8 @@ def _boleh_buka(a, s, now):
         if s.get("trend"):          # QC 180: TEMBUS TRENDLINE punya 3 slot sendiri
             if ntr >= pf_.get("slot_trend", BATAS["slot_trend"]):
                 return f"slot TEMBUS TRENDLINE sudah {pf_.get('slot_trend', BATAS['slot_trend'])}"
+        elif s.get("pantul"):
+            pass
         elif s.get("telat"):          # QC 176: TELAT punya 2 slot sendiri
             if nt - ntr >= pf_.get("slot_telat", BATAS["slot_telat"]):
                 return f"slot TELAT PULLBACK sudah {pf_.get('slot_telat', BATAS['slot_telat'])}"
@@ -881,6 +902,42 @@ def trend_entry(kand, now=None):
     return out
 
 
+def pantul_nyala(a):
+    """QC 193: SHORT PANTULAN CRASH aktif untuk akun ini? Hanya profil yang diuji (MAX PRO). /auto pantul mati | nyala, saklar QSE_PANTUL=0."""
+    return bool(profil(a).get("pantul")) and not a.get("pantul_mati") and os.environ.get("QSE_PANTUL", "1") != "0"
+
+
+def pantul_entry(now=None):
+    """QC 193: sekali per candle 4J, hanya saat BTC 30 hari < -15%. SHORT koin dengan RSI 4J tertinggi sampai slot penuh."""
+    now = now or time.time()
+    ak = [u for u in pengguna_auto() if pantul_nyala(_akun(_baca(), u))]
+    if not ak:
+        return []
+    _BTC30.pop("v", None)          # baca ulang, candle 4J baru saja tutup
+    v = btc30()
+    if v is None or v >= -BATAS["btc30_lawan"]:
+        return []
+    import qse_pantul as QPT
+    out = []
+    kand = QPT.scan(now)
+    for uid in ak:
+        for k_ in kand:
+            try:
+                a = _akun(_baca(), uid)
+                if sum(1 for p in a.get("posisi", {}).values() if p.get("pantul")) >= BATAS["pantul_maks"]:
+                    break
+                s = dict(sym=k_["sym"], arah="SHORT", lapis=1, pantul=True, lot=1.0, entry=k_["entry"], sl=k_["sl"], tp=k_["tp"], tps=None,
+                         a=None, b=None, iq_nilai=None)
+                x = _entry_satu(uid, s, now)
+                if x and "dilewati" not in x:
+                    out.append(x)
+            except Exception as ex:
+                __import__("config").diam("qse_auto.py:pantul_entry", ex)
+    for x in out:
+        _kirim(x)
+    return out
+
+
 def trend_tik(now=None, mulai_thread=True):
     """QC 180: dipanggil tiap menit. Sekali per candle 4J (1-30 menit sesudah tutup) jalankan scan + entry di thread terpisah.
     Hanya kalau ada akun auto aktif dengan profil TREND. Saklar QSE_AUTO_TREND=0."""
@@ -911,6 +968,10 @@ def trend_tik(now=None, mulai_thread=True):
             trend_entry(trend_scan(now), now)
         except Exception as ex:
             __import__("config").diam("qse_auto.py:trend_kerja", ex)
+        try:
+            pantul_entry(now)
+        except Exception as ex:
+            __import__("config").diam("qse_auto.py:pantul_kerja", ex)
     if mulai_thread:
         threading.Thread(target=kerja, daemon=True, name="qse-trend").start()
     else:
@@ -941,7 +1002,8 @@ def kenapa(uid, hari=7, now=None):
     if v is not None and abs(v) > BATAS["btc30_lawan"]:
         if v < 0 and profil(a).get("crash_short") and os.environ.get("QSE_CRASH_SHORT", "1") != "0":
             rows.append(f"⚠️ BTC 30 hari {v:+.1f}%: mode crash. LONG ditahan (QC 174) dan SHORT istirahat (QC 181), karena di uji keduanya "
-                        "rugi saat crash. Robot sengaja diam sampai BTC 30 hari kembali di atas -15%.")
+                        "rugi saat crash. " + ("Yang jalan hanya 🪂 SHORT PANTULAN CRASH (QC 193), sekitar 1 trade per hari." if pantul_nyala(a) else
+                                               "Robot sengaja diam sampai BTC 30 hari kembali di atas -15%."))
         else:
             rows.append(f"⚠️ BTC 30 hari {v:+.1f}%: semua sinyal {'LONG' if v < 0 else 'SHORT'} ditahan (pengaman bulan rugi QC 174). "
                         f"Hanya sinyal {'SHORT' if v < 0 else 'LONG'} yang boleh masuk.")
@@ -989,7 +1051,7 @@ def _catat_diam(teks, t_kartu=None):
 
 
 def _entry_satu(uid, s, now, klien=None):
-    kk = f"{s['sym']}|{s['arah']}|{int(now // 14400)}"
+    kk = f"{s['sym']}|{s['arah']}|{int(now // 14400)}" + ("|P" if s.get("pantul") else "")
     a0 = _akun(_baca(), uid)
     if kk in a0.get("kunci", []):
         return ""
@@ -1000,7 +1062,7 @@ def _entry_satu(uid, s, now, klien=None):
     if s.get("susulan") and now - float((a0.get("koin_t") or {}).get(s["sym"], 0)) < 12 * 3600:
         return ""          # QC 169: koin ini sudah pernah dibuka auto 12 jam terakhir, sinyal yang sama tidak diulang lewat susulan
     mg = minggu_long(s["arah"], now, a0)
-    alasan = _boleh_buka(a0, s, now) or lawan_btc30(s["arah"]) or crash_short(a0, s["arah"]) or mg or (f"koin ini baru rugi dengan arah {'SHORT' if s['arah'] == 'LONG' else 'LONG'} dalam 24 jam, "
+    alasan = _boleh_buka(a0, s, now) if s.get("pantul") else _boleh_buka(a0, s, now) or lawan_btc30(s["arah"]) or crash_short(a0, s["arah"]) or mg or (f"koin ini baru rugi dengan arah {'SHORT' if s['arah'] == 'LONG' else 'LONG'} dalam 24 jam, "
                                          "sinyal balik arah seperti ini sering terombang-ambing (uji PF 0.24-0.38)" if balik_rugi(uid, s, now) else None)
     nm = _nama(uid)
     lp = "👑 LEGEND" if s.get("legend") else "🏎 IMORTAL LAMBO" if s.get("imortal") else {1: "💎 LAPIS 1", 2: "🔷 LAPIS 2", 3: "🟢 LAPIS 3"}[s["lapis"]]
@@ -1008,6 +1070,8 @@ def _entry_satu(uid, s, now, klien=None):
         lp = "🪝 TELAT PULLBACK"
     if s.get("trend"):
         lp = "📐 TEMBUS TRENDLINE"
+    if s.get("pantul"):
+        lp = "🪂 PANTULAN CRASH"
     if s.get("susulan"):
         lp += " SUSULAN (dulu PANTAU, lot x0.5)"
     if alasan:
@@ -1049,6 +1113,7 @@ def _entry_satu(uid, s, now, klien=None):
     teks_rc = (f"{lp} <b>{s['sym']} {s['arah']}</b> qty {_fmt(rc['qty'], info['step'])} (~{rc['notional']:.1f} USDT), leverage {rc['lev']}x, "
                f"SL {_fmt_px(s['sl'], info['tick'])}, risiko {rc['risiko']:.2f} USDT ({rc['rp']:.2f}% dari modal bot {rc['modal']:.0f})"
                + (f", TP 20% di {_fmt_px(s['tps'], info['tick'])}" if s.get("tps") else "")
+               + (f", TP penuh di {_fmt_px(s['tp'], info['tick'])}, batas 7 hari" if s.get("pantul") else "")
                + ({"TINGGI": ". 🧠 IQ TINGGI, lot x1.5", "RENDAH": ". 🧠 IQ RENDAH, lot x0.5", "NORMAL": ". 🧠 IQ normal"}.get(rc.get("iq"), "")))
     if not live:
         def f2(d):
@@ -1072,7 +1137,8 @@ def _entry_satu(uid, s, now, klien=None):
     sl_t = _fmt_px(s["sl"], info["tick"])
     try:
         k.order(symbol=s["sym"], side=side, orderType="Limit", qty=_fmt(rc["qty"], info["step"]), price=_fmt_px(batas, info["tick"]),
-                timeInForce="IOC", orderLinkId=link, stopLoss=sl_t, slTriggerBy="MarkPrice", tpslMode="Full")
+                timeInForce="IOC", orderLinkId=link, stopLoss=sl_t, slTriggerBy="MarkPrice", tpslMode="Full",
+                **(dict(takeProfit=_fmt_px(s["tp"], info["tick"])) if s.get("pantul") else {}))
     except BybitError as ex:
         ubah(lambda d: _catat(_akun(d, uid), f"order {s['sym']} ditolak {ex.kode}"))
         return f"🤖 <b>AUTO {nm}</b> · {s['sym']} order ditolak Bybit ({ex.kode}: {ex.pesan}). Tidak ada posisi."
@@ -1102,17 +1168,19 @@ def _entry_satu(uid, s, now, klien=None):
                 tp_id = (r_ or {}).get("orderId")
         except BybitError as ex:
             __import__("config").diam("qse_auto.py:tp20", ex)
-    lid = _catat_robot(uid, s, avg, qty, rc["lev"])
-    catatan_lid = "" if lid else ("\n⚠️ Posisi ini gagal dicatat di buku robot (mungkin ada catatan arah lawan). Hanya SL Bybit yang menjaga, "
+    lid = None if s.get("pantul") else _catat_robot(uid, s, avg, qty, rc["lev"])          # QC 193: PANTULAN punya aturan keluar sendiri
+    catatan_lid = "" if lid or s.get("pantul") else ("\n⚠️ Posisi ini gagal dicatat di buku robot (mungkin ada catatan arah lawan). Hanya SL Bybit yang menjaga, "
                                   "kelola TP dan geser SL manual.")
     def f4(d):
         a = _akun(d, uid)
         a["posisi"][link] = dict(sym=s["sym"], arah=s["arah"], side=side, qty0=qty, entry=avg, sl=float(sl_t), idx=idx, t=int(now),
-                                 lapis=s["lapis"], telat=bool(s.get("telat")), trend=bool(s.get("trend")), besar=bool(s.get("legend") or s.get("imortal")), mg=round(qty * avg / max(rc["lev"], 1), 4), risk0=round(qty * abs(avg - float(sl_t)), 6), ledger=lid, tp_id=tp_id, step=info["step"], tick=info["tick"])
+                                 lapis=s["lapis"], telat=bool(s.get("telat")), trend=bool(s.get("trend")), **(dict(pantul=True, tp=float(_fmt_px(s["tp"], info["tick"]))) if s.get("pantul") else {}), besar=bool(s.get("legend") or s.get("imortal")), mg=round(qty * avg / max(rc["lev"], 1), 4), risk0=round(qty * abs(avg - float(sl_t)), 6), ledger=lid, tp_id=tp_id, step=info["step"], tick=info["tick"])
         _catat(a, f"ENTRY {s['sym']} {s['arah']} qty {qty:g} di {avg:g}")
     ubah(f4)
     return (f"🤖 <b>AUTO ENTRY {nm}</b> ✅\n{teks_rc.replace('qty ' + _fmt(rc['qty'], info['step']), 'qty ' + _fmt(qty, info['step']))}\n"
-            f"Terisi di {avg:g}. SL terpasang di Bybit. Robot mengawal: TP 20%, SL napas, SL ke entry, SL berjalan, batas waktu." + catatan_lid)
+            f"Terisi di {avg:g}. SL terpasang di Bybit. "
+            + ("TP penuh juga di Bybit. Robot menutup posisi kalau 7 hari belum kena SL atau TP." if s.get("pantul") else
+               "Robot mengawal: TP 20%, SL napas, SL ke entry, SL berjalan, batas waktu.") + catatan_lid)
 
 
 def _catat_robot(uid, s, avg, qty, lev):
@@ -1168,24 +1236,47 @@ def _ledger(uid):
 TAMBAH = dict(min_r=0.85, maks_r=1.5, jam=4, coba=3)          # QC 191: jendela harga (R dari entry), umur sejak +1R, jumlah percobaan
 
 
+def _aturan_tambah(a, ps):
+    """QC 191/193: (R saat ditambah, x lot awal) untuk posisi ini, None kalau tidak ditambah. Saklar QSE_TAMBAH_LAIN=0 mematikan bagian QC 193."""
+    pf = profil(a)
+    if ps.get("trend") or ps.get("pantul"):
+        return None
+    if ps.get("besar"):
+        w = float(pf.get("tambah_lot") or 0)
+        return (1.0, w) if w and ps.get("side") == "Buy" else None
+    if os.environ.get("QSE_TAMBAH_LAIN", "1") == "0":
+        return None
+    return (pf.get("tambah_lain") or {}).get(("TELAT" if ps.get("telat") else "LAPIS", "LONG" if ps.get("side") == "Buy" else "SHORT"))
+
+
 def _tambah_lot(uid, a, link, ps, p, it, k, now, av):
     """QC 191: LEGEND/IMORTAL LONG yang TP 20%-nya sudah kena dan SL Bybit sudah di entry ditambah lot (profil tambah_lot x lot awal), sekali saja.
+    QC 193: juga LAPIS dan TELAT (tambah_lain), LONG dan SHORT. SL wajib sudah di entry, jendela 4 jam sejak harga pertama kali sampai.
     Kalau pencatatan gagal, _kawal menjual kelebihan lot di menit berikutnya, jadi posisi tidak pernah membesar diam-diam. Return teks atau ''."""
-    w = float(profil(a).get("tambah_lot") or 0)
-    if not w or not ps.get("besar") or ps.get("side") != "Buy" or ps.get("tq") or int(ps.get("tcoba") or 0) >= TAMBAH["coba"]:
+    at = _aturan_tambah(a, ps)
+    if not at or ps.get("tq") or int(ps.get("tcoba") or 0) >= TAMBAH["coba"]:
         return ""
     if not a.get("aktif") or a.get("pause") or a.get("hari", {}).get("stop"):
         return ""
-    tts = float(it.get("tps_ts") or 0); tts = tts / 1000 if tts > 1e11 else tts
-    if not tts or now - tts > TAMBAH["jam"] * 3600:
-        return ""
+    hr, w = at
+    L = ps["side"] == "Buy"; d_ = 1 if L else -1; lawan = "Sell" if L else "Buy"
+    if ps.get("besar"):
+        tts = float(it.get("tps_ts") or 0); tts = tts / 1000 if tts > 1e11 else tts
+        if not tts or now - tts > TAMBAH["jam"] * 3600:
+            return ""
     e, sl0, sl_ex = float(ps["entry"]), float(ps["sl"]), float(p.get("stopLoss") or 0)
-    rk = e - sl0
-    if rk <= 0 or sl_ex < e - max(ps["tick"], 0.05 * rk):          # SL Bybit belum di entry: tunggu
+    rk = (e - sl0) * d_
+    if rk <= 0 or sl_ex <= 0 or (sl_ex - e) * d_ < -max(ps["tick"], 0.05 * rk):          # SL Bybit belum di entry: tunggu
         return ""
     px = float(p.get("markPrice") or 0) or harga_bybit(ps["sym"], getattr(k, "S", None))
-    if not (e + TAMBAH["min_r"] * rk <= px <= e + TAMBAH["maks_r"] * rk):
+    if not (hr - 1 + TAMBAH["min_r"] <= (px - e) * d_ / rk <= hr - 1 + TAMBAH["maks_r"]):
         return ""
+    if not ps.get("besar"):          # jendela waktu sejak pertama kali harga sampai di R ini
+        t1 = float(ps.get("tl_t") or 0)
+        if not t1:
+            ubah(lambda d: _akun(d, uid)["posisi"][link].update(tl_t=int(now)))
+        elif now - t1 > TAMBAH["jam"] * 3600:
+            return ""
     info = info_koin(ps["sym"], getattr(k, "S", None))
     q = _bulat_bawah(ps["qty0"] * w, ps["step"])
     lev = max(float(p.get("leverage") or 20), 1)
@@ -1194,26 +1285,26 @@ def _tambah_lot(uid, a, link, ps, p, it, k, now, av):
     n = int(ps.get("tcoba") or 0) + 1
     ubah(lambda d: _akun(d, uid)["posisi"][link].update(tcoba=n))          # dicatat SEBELUM order supaya tidak pernah dobel
     lama = float(p["size"])
-    k.order(symbol=ps["sym"], side="Buy", orderType="Limit", qty=_fmt(q, ps["step"]), price=_fmt_px(px * (1 + BATAS["slip_maks"] / 100), ps["tick"]),
+    k.order(symbol=ps["sym"], side=ps["side"], orderType="Limit", qty=_fmt(q, ps["step"]), price=_fmt_px(px * (1 + d_ * BATAS["slip_maks"] / 100), ps["tick"]),
             timeInForce="IOC", orderLinkId=f"{link}t{n}")
     time.sleep(1.0)
-    baru = next((x for x in k.posisi(ps["sym"]) if x.get("side") == "Buy"), None)
+    baru = next((x for x in k.posisi(ps["sym"]) if x.get("side") == ps["side"]), None)
     tq = round(float(baru["size"]) - lama, 10) if baru else 0.0
     if tq < ps["step"] * 0.5:
         return ""
     if float(baru.get("stopLoss") or 0) <= 0:          # SL wajib menjaga seluruh lot
         try:
-            k.pasang_sl(ps["sym"], _fmt_px(max(sl_ex, e), ps["tick"]), int(baru.get("positionIdx") or ps["idx"]))
+            k.pasang_sl(ps["sym"], _fmt_px(max(sl_ex, e) if L else min(sl_ex, e), ps["tick"]), int(baru.get("positionIdx") or ps["idx"]))
         except BybitError as ex:
-            k.order(symbol=ps["sym"], side="Sell", orderType="Market", qty=_fmt(tq, ps["step"]), reduceOnly=True)
+            k.order(symbol=ps["sym"], side=lawan, orderType="Market", qty=_fmt(tq, ps["step"]), reduceOnly=True)
             return f"⚠️ <b>AUTO {_nama(uid)}</b> · lot tambahan {ps['sym']} dibatalkan karena SL gagal dipasang ({ex.kode})."
     def ft(d):
         z = _akun(d, uid)
         z["posisi"][link].update(tq=tq, tsisa=float(it.get("sisa", 1.0)) or 1.0, mg=round(float(z["posisi"][link].get("mg") or 0) + tq * px / lev, 4))
-        _catat(z, f"TAMBAH {ps['sym']} LONG qty {tq:g} di {px:g}")
+        _catat(z, f"TAMBAH {ps['sym']} {ps['arah']} qty {tq:g} di {px:g}")
     ubah(ft)
     ps.update(tq=tq, tsisa=float(it.get("sisa", 1.0)) or 1.0)
-    return (f"➕ <b>AUTO {_nama(uid)}</b> · {ps['sym']} LONG sudah +{(px - e) / rk:.1f}R, lot ditambah {tq:g} di {px:g}. SL semua lot tetap di harga entry awal.")
+    return (f"➕ <b>AUTO {_nama(uid)}</b> · {ps['sym']} {ps['arah']} sudah +{(px - e) * d_ / rk:.1f}R, lot ditambah {tq:g} di {px:g}. SL semua lot tetap di harga entry awal.")
 
 
 def _kawal(uid, k):
@@ -1263,6 +1354,17 @@ def _kawal(uid, k):
                     out.append(f"🤖 <b>AUTO {nm}</b> · SL {ps['sym']} hilang di Bybit, dipasang lagi di {_fmt_px(ps['sl'], ps['tick'])}.")
                 except BybitError as ex:
                     out.append(f"🚨 <b>AUTO {nm}: {ps['sym']} TANPA SL</b> di Bybit dan gagal dipasang ({ex.kode}). Pasang SL sekarang.")
+            if ps.get("pantul"):          # QC 193: TP dijaga, tutup sesudah 7 hari
+                try:
+                    if now - float(ps.get("t") or now) >= 7 * 86400:
+                        k.batal_semua(ps["sym"])
+                        k.order(symbol=ps["sym"], side=lawan, orderType="Market", qty=_fmt(size, ps["step"]), reduceOnly=True)
+                        selesai.append(link)
+                        out.append(f"🤖 <b>AUTO {nm}</b> · {ps['sym']} PANTULAN CRASH ditutup, sudah 7 hari.")
+                    elif ps.get("tp") and not float(p.get("takeProfit") or 0):
+                        k.pasang_tp(ps["sym"], _fmt_px(ps["tp"], ps["tick"]), int(p.get("positionIdx") or ps["idx"]))
+                except BybitError as ex:
+                    __import__("config").diam("qse_auto.py:pantul_kawal", ex)
             continue
         if not it:          # catatan robot menutup posisi ini (batas waktu, jam ke-12, sinyal batal, TP jalur)
             try:
@@ -1355,6 +1457,8 @@ def _ringkas(uid, a):
                 f"{harian(a):g}%, rem drawdown {BATAS['rem_dd']:g}%, order LIMIT IOC maks slippage {BATAS['slip_maks']:g}%.")
     rows.append("🗓 LONG hari Minggu: " + ("<b>diambil</b> (QC 185 mati)" if a.get("minggu_ambil") or os.environ.get("QSE_MINGGU_LONG", "1") == "0"
                 else "<b>ditahan</b> (QC 185, rugi 6 dari 6 tahun di uji)"))
+    if pf.get("pantul"):
+        rows.append("🪂 SHORT pantulan crash: " + ("<b>nyala</b> (1%, maks 3 posisi, hanya saat BTC 30 hari di bawah -15%)" if pantul_nyala(a) else "<b>mati</b>"))
     rows.append("Atur lewat tombol di bawah pesan ini, atau menu 🤖 Auto Entry.")
     return "\n".join(rows)
 
@@ -1406,6 +1510,12 @@ def perintah(uid, args):
         ubah(lambda d: (_akun(d, uid).update(minggu_ambil=ambil), _catat(_akun(d, uid), f"minggu {'ambil' if ambil else 'tahan'}")))
         return ("🗓 LONG hari Minggu sekarang DIAMBIL. Aturan QC 185 mati untuk akun kamu." if ambil else
                 "🗓 LONG hari Minggu sekarang DITAHAN (QC 185). Sinyal yang dilewati tetap dicatat bayangan di menu 🔍 Kenapa belum entry.")
+    if sub == "PANTUL":          # QC 193
+        mati = len(args) > 1 and args[1] in ("MATI", "OFF", "TAHAN")
+        ubah(lambda d: (_akun(d, uid).update(pantul_mati=mati), _catat(_akun(d, uid), f"pantul {'mati' if mati else 'nyala'}")))
+        return ("🪂 SHORT PANTULAN CRASH sekarang MATI. Posisi yang sudah jalan tetap dikawal." if mati else
+                "🪂 SHORT PANTULAN CRASH sekarang NYALA (risiko 1%, maks 3 posisi, hanya saat BTC crash)."
+                + ("" if profil(_akun(_baca(), uid)).get("pantul") else " Fitur ini hanya jalan di profil MAX PRO: /auto risiko maxpro."))
     if sub == "PAUSE":
         ubah(lambda d: (_akun(d, uid).update(pause=True), _catat(_akun(d, uid), "pause")))
         return "⏸ Auto entry PAUSE: tidak membuka posisi baru. Posisi yang jalan tetap dikawal."
@@ -1457,10 +1567,11 @@ def perintah(uid, args):
                     "sekitar 5% lebih banyak trade. TAPI turun terdalam 12 bulan 59% (ALPHARD + LOW 43%). Tekan ✅ Ya dalam 30 detik.")
         if pil == "ALPHARD_MAX_PRO":
             ubah(lambda d: _akun(d, uid).update(konfirm=dict(aksi="PROFIL", nilai=pil, t=now)))
-            return ("🚀💎 MAX PRO (QC 191): tanpa batas jumlah posisi, 20x. LEGEND 10%, IMORTAL 5% (turun 4x kalau OTAK IQ menilai lemah), "
+            return ("🚀💎 MAX PRO (QC 193): tanpa batas jumlah posisi, 20x. LEGEND 10%, IMORTAL 5% (turun 4x kalau OTAK IQ menilai lemah), "
                     "LAPIS 1/0.5/0.25%, TELAT 2%, TRENDLINE 1%. Total risiko semua posisi terbuka maksimal 40% modal, 20 order per jam. "
-                    "LEGEND/IMORTAL LONG yang sudah +1R ditambah setengah lot, SL semua lot di entry (QC 191). "
-                    "Uji modal 100: 12 bulan terakhir jadi 334, turun terdalam 40%. Jan 2025 sampai sekarang jadi 9.613, turun terdalam 41%. "
+                    "LEGEND/IMORTAL LONG yang sudah +1R ditambah setengah lot, SL semua lot di entry (QC 191). LAPIS dan TELAT juga ditambah saat untung, "
+                    "dan SHORT pantulan 1% (maks 3 posisi) jalan saat BTC crash (QC 193). "
+                    "Uji modal 100 sesudah funding: 12 bulan terakhir jadi 423, turun terdalam 41%. Jan 2025 sampai sekarang jadi 11.168, turun terdalam 41%. "
                     "Bulan terburuk sekitar -20%. Tekan ✅ Ya dalam 30 detik.")
         if pil == "ALPHARD_MAX_AMAN":
             ubah(lambda d: _akun(d, uid).update(konfirm=dict(aksi="PROFIL", nilai=pil, t=now)))
