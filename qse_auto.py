@@ -385,8 +385,18 @@ class Klien:
         except BybitError as ex:
             __import__("config").diam("qse_auto.py:batal", ex)
 
-    def pnl_tutup(self, n=20):
-        return self.panggil("GET", "/v5/position/closed-pnl", {"category": "linear", "limit": min(max(int(n), 1), 100)}).get("list") or []
+    def pnl_tutup(self, n=20, sym=None, sejak=None, sampai=None):
+        """Trade yang sudah ditutup di Bybit. sejak, sampai = ms (jendela maksimal 7 hari menurut Bybit)."""
+        p = {"category": "linear", "limit": min(max(int(n), 1), 100)}
+        p.update({k_: v_ for k_, v_ in (("symbol", sym), ("startTime", sejak and int(sejak)), ("endTime", sampai and int(sampai))) if v_})
+        out = []
+        for _ in range(5):
+            res = self.panggil("GET", "/v5/position/closed-pnl", p)
+            out += res.get("list") or []
+            if not sejak or not res.get("nextPageCursor"):
+                break
+            p["cursor"] = res["nextPageCursor"]
+        return out
 
 
 def _publik(path, params, sesi=None):
@@ -586,7 +596,7 @@ def balik_rugi(uid, s, now=None):
             if c.get("sym") != s["sym"]:
                 continue
             ts = float(c.get("closed_ts") or 0) / 1000
-            if now - ts > 24 * 3600 or ts > now or c.get("id") in vb_:          # QC 196: SHORT VONIS BARU yang kecil tidak menahan sinyal besar
+            if now - ts > 24 * 3600 or ts > now or c.get("id") in vb_ or c.get("jalur") == "pantulan crash":          # QC 196: SHORT VONIS BARU yang kecil tidak menahan sinyal besar
                 continue
             return float(c.get("result_r") or 0) < 0 and c.get("arah") != s["arah"]
         except Exception as ex:
@@ -1313,7 +1323,7 @@ def _entry_satu(uid, s, now, klien=None):
                 timeInForce="IOC", orderLinkId=link, stopLoss=sl_t, slTriggerBy="MarkPrice", tpslMode="Full",
                 **(dict(takeProfit=_fmt_px(s["tp"], info["tick"])) if s.get("pantul") else {}))
     except BybitError as ex:
-        ubah(lambda d: _catat(_akun(d, uid), f"order {s['sym']} ditolak {ex.kode}"))
+        ubah(lambda d, kd=ex.kode: _catat(_akun(d, uid), f"order {s['sym']} ditolak {kd}"))
         return f"🤖 <b>AUTO {nm}</b> · {s['sym']} order ditolak Bybit ({ex.kode}: {ex.pesan}). Tidak ada posisi."
     time.sleep(1.0)
     ps = [p for p in k.posisi(s["sym"]) if p.get("side") == side]
@@ -1413,6 +1423,150 @@ def tik(klien_dari=None):
     return out
 
 
+# ---------- QC 197: hasil dan posisi asli dari Bybit untuk menu Status ----------
+_HASIL = {}
+
+
+def _wkt(x):
+    return int(x.get("updatedTime") or x.get("createdTime") or 0)
+
+
+def _arah_tutup(x):
+    """Arah posisi dari catatan closed-pnl: dicek dari nilai masuk, nilai keluar, dan hasilnya, cadangan dari side order penutup."""
+    try:
+        beda, u = float(x["cumExitValue"]) - float(x["cumEntryValue"]), float(x["closedPnl"])
+        if abs(abs(u - beda) - abs(u + beda)) > 1e-9:
+            return "LONG" if abs(u - beda) < abs(u + beda) else "SHORT"
+    except (KeyError, TypeError, ValueError):
+        pass
+    return "LONG" if x.get("side") == "Sell" else "SHORT"
+
+
+def hasil_bybit(uid, hari=30, now=None):
+    """Trade selesai N hari terakhir langsung dari Bybit [(waktu ms, simbol, arah, USDT bersih sesudah fee)], memo 3 menit. Penutupan bertahap
+    dari posisi yang sama (harga masuk sama) dihitung satu trade. BybitError diteruskan ke pemanggil."""
+    now = now or time.time()
+    m = _HASIL.get(str(uid))
+    if m and 0 <= now - m[0] < 180:
+        return m[1]
+    k = Klien(uid); ak = int(now * 1000); aw = ak - hari * 86400000; g, lihat = {}, set()
+    while ak > aw:
+        a = max(aw, ak - 7 * 86400000 + 1000)
+        for x in k.pnl_tutup(100, sejak=a, sampai=ak):
+            id_ = (x.get("orderId"), x.get("symbol"), _wkt(x), x.get("closedPnl"))
+            if id_ in lihat:
+                continue
+            lihat.add(id_)
+            q = g.setdefault((x.get("symbol"), _arah_tutup(x), x.get("avgEntryPrice")), [0, 0.0])
+            q[0] = max(q[0], _wkt(x)); q[1] += float(x.get("closedPnl") or 0)
+        ak = a - 1
+    out = sorted((t, s_, sd, u) for (s_, sd, _), (t, u) in g.items())
+    _HASIL[str(uid)] = (now, out)
+    return out
+
+
+def teks_hasil_bybit(uid, now=None):
+    now = now or time.time()
+    d = hasil_bybit(uid, now=now)
+    awal = (int(now) + 7 * 3600) // 86400 * 86400 - 7 * 3600
+    rows = ["📈 <b>HASIL TRADE SELESAI</b> (dari Bybit, sesudah fee)"]
+    for nm, a in (("Hari ini", awal), ("7 hari", now - 7 * 86400), ("30 hari", now - 30 * 86400)):
+        z = [u for t, _, _, u in d if t >= a * 1000]
+        w = sum(u > 0 for u in z)
+        rows.append(f"{'🟩' if sum(z) > 0 else '🟥' if sum(z) < 0 else '⬜'} <b>{nm}</b>: " + (f"{sum(z):+.2f} USDT · {len(z)} trade, {w} untung ({w / len(z) * 100:.0f}%)" if z else "belum ada trade selesai"))
+    if d:
+        rows += ["", "Terakhir selesai:"] + [f"{'✅' if u > 0 else '❌'} {s_.replace('USDT', '')} {ar} {u:+.2f} USDT · {time.strftime('%d/%m %H:%M', time.gmtime(t / 1000 + 7 * 3600))}"
+                                             for t, s_, ar, u in d[-3:][::-1]]
+    return "\n".join(rows)
+
+
+def pakai_bybit(uid):
+    """Akun ini punya kunci dan auto entry LIVE: Status dibaca langsung dari Bybit."""
+    a = _baca().get(str(uid)) if uid else None
+    return bool(isinstance(a, dict) and a.get("live") and kunci(uid))
+
+
+def posisi_bybit(uid):
+    """(ekuitas, saldo bebas, [posisi Bybit]) untuk menu Status."""
+    k = Klien(uid); eq, av = k.ekuitas()
+    return eq, av, k.posisi()
+
+
+def tanpa_buku():
+    """Baris singkat posisi robot yang tidak ada di buku catatan (SHORT saat BTC crash), dipakai menu lain supaya tidak menulis 'tidak ada posisi'."""
+    n = [p["sym"].replace("USDT", "") for a in _baca().values() if isinstance(a, dict) for p in (a.get("posisi") or {}).values() if not p.get("ledger")]
+    return f"🤖 Posisi robot {', '.join(sorted(set(n)))} tetap jalan, SL dan TP ada di Bybit." if n else ""
+
+
+def _hasil_tutup(k, ps):
+    """Hasil asli posisi yang baru selesai: dict(usd, keluar, t) dari Bybit, None kalau belum tersedia."""
+    try:
+        aw = int(float(ps.get("t") or 0) * 1000) - 5000; ak = int(time.time() * 1000) + 60000
+        xs = []
+        while aw < ak:          # posisi bisa berumur lebih dari 7 hari, jendela Bybit maksimal 7 hari
+            xs += k.pnl_tutup(100, sym=ps["sym"], sejak=aw, sampai=min(ak, aw + 7 * 86400000 - 1000)); aw += 7 * 86400000 - 999
+        xs = [x for x in xs if x.get("symbol") == ps["sym"] and _arah_tutup(x) == ps["arah"]]
+        if not xs:
+            return None
+        z = max(xs, key=_wkt)
+        return dict(usd=sum(float(x.get("closedPnl") or 0) for x in xs), keluar=float(z.get("avgExitPrice") or 0), t=_wkt(z) or int(time.time() * 1000))
+    except Exception as ex:
+        __import__("config").diam("qse_auto.py:hasil_tutup", ex)
+        return None
+
+
+def _catat_pantul(uid, ps, h):
+    """QC 197: PANTULAN CRASH yang selesai masuk buku trade sebagai trade selesai, supaya rekap harian dan mingguan ikut menghitungnya."""
+    import qse_saya as SY
+    e, sl = float(ps["entry"]), float(ps["sl"]); rk = float(ps.get("risk0") or 0) or float(ps["qty0"]) * abs(e - sl)
+    tp = float(ps.get("tp") or 0); d_ = 1 if ps["side"] == "Buy" else -1
+    kena = "TP2" if tp and (h["keluar"] - tp) * d_ >= -0.003 * e else "SL" if (h["keluar"] - sl) * d_ <= 0.003 * e else "TUTUP"
+    it = dict(id=f"{ps['sym']}#P{int(ps['t'])}", no=0, sym=ps["sym"], arah=ps["arah"], order="MARKET", entry=e, sl=sl, tp1=tp, tp2=tp, atr=abs(e - sl) / 2.5,
+              tick=ps["tick"], sumber="kamu", nilai="ROBOT", created_ts=int(ps["t"] * 1000), last_ts=h["t"], fill_ts=int(ps["t"] * 1000), status="SELESAI", alert=[],
+              lev=round(float(ps["qty0"]) * e / float(ps["mg"]), 1) if ps.get("mg") else None, usdt=round(float(ps["qty0"]) * e, 4), kelas="UTAMA", risk0=abs(e - sl),
+              sisa=0.0, real=h["usd"] / rk if rk else 0.0, jalur="pantulan crash", pola="pantulan crash", skor=None, puncak=0.0, why=kena,
+              result_r=round(h["usd"] / rk, 3) if rk else 0.0, exit=h["keluar"], closed_ts=h["t"], robot=True, sl_ok=True, otopsi=True)
+
+    def f(d):
+        if not any(c.get("id") == it["id"] for c in d.setdefault("closed", [])):
+            d["closed"].append(it)
+    lama = SY.uid_aktif()
+    SY.pakai(str(uid))
+    try:
+        SY.ubah(f)
+    finally:
+        SY.pakai(lama)
+
+
+def _teks_selesai(nm, ps, h):
+    return (f"{'✅' if h['usd'] > 0 else '❌'} <b>AUTO {nm}</b> · {ps['sym'].replace('USDT', '')} {ps['arah']} selesai: <b>{h['usd']:+.2f} USDT</b>\n"
+            f"Masuk {_hr(ps['entry'])}, keluar {_hr(h['keluar'])}. Sudah dipotong fee.")
+
+
+def _susul_catat(uid, k, nm):
+    """Hasil Bybit kadang terlambat beberapa detik sampai menit: dicoba lagi tiap menit, dilepas sesudah 2 hari."""
+    out = []
+    for ps in list(_akun(_baca(), uid).get("belum_catat") or []):
+        h = _hasil_tutup(k, ps)
+        if not h and time.time() - float(ps.get("selesai_t") or 0) < 2 * 86400:
+            continue
+        if h:
+            _catat_pantul(uid, ps, h)
+            out.append(_teks_selesai(nm, ps, h))
+        ubah(lambda d: _akun(d, uid).update(belum_catat=[x for x in _akun(d, uid).get("belum_catat") or [] if (x["sym"], x["t"]) != (ps["sym"], ps["t"])]))
+    return out
+
+
+def _selesai_pantul(uid, k, ps, nm):
+    """Posisi PANTULAN selesai: catat dengan hasil asli, atau masukkan antrean kalau Bybit belum memberi hasil. Return teks atau ''."""
+    h = _hasil_tutup(k, ps)
+    if h:
+        _catat_pantul(uid, ps, h)
+        return _teks_selesai(nm, ps, h)
+    ubah(lambda d: _akun(d, uid).setdefault("belum_catat", []).append(dict(ps, selesai_t=int(time.time()))))
+    return ""
+
+
 def _ledger(uid):
     import qse_saya as SY
     return SY._baca(SY._path_uid(str(uid)))
@@ -1510,6 +1664,8 @@ def _kawal(uid, k):
         out.append(f"🛑 <b>AUTO {nm}</b>: ekuitas turun {harian(_akun(_baca(), uid)):g}% hari ini (pengaman bencana). "
                    "Tidak membuka posisi baru sampai besok 00:00 WIB. Posisi yang jalan tetap dikawal SL.")
     a = _akun(_baca(), uid)
+    if a.get("belum_catat"):
+        out += _susul_catat(uid, k, nm)
     if not a.get("posisi"):
         return out
     nyata = {(p["symbol"], p["side"]): p for p in k.posisi()}
@@ -1526,10 +1682,15 @@ def _kawal(uid, k):
         lawan = "Sell" if ps["side"] == "Buy" else "Buy"
         if not p:          # posisi sudah tidak ada di Bybit (SL, TP, atau ditutup manual)
             k.batal_semua(ps["sym"])
-            if it:
-                _tutup_ledger(uid, ps["sym"])
-            selesai.append(link)
-            out.append(f"🤖 <b>AUTO {nm}</b> · {ps['sym']} {ps['arah']} sudah selesai di Bybit. Hasil ada di /auto riwayat.")
+            selesai.append(link); _HASIL.pop(str(uid), None)
+            if ps.get("pantul"):
+                teks_ = _selesai_pantul(uid, k, ps, nm)
+            else:
+                h_ = _hasil_tutup(k, ps)
+                if it:
+                    _tutup_ledger(uid, ps["sym"], h_ and h_["keluar"])          # QC 197: buku robot memakai harga keluar asli, bukan harga sekarang
+                teks_ = _teks_selesai(nm, ps, h_) if h_ else ""
+            out.append(teks_ or f"🤖 <b>AUTO {nm}</b> · {ps['sym']} {ps['arah']} sudah selesai di Bybit. Hasilnya ada di menu 📊 Status.")
             continue
         size = float(p["size"])
         if not ps.get("ledger"):          # tidak tercatat di buku robot: hanya dijaga SL Bybit, tidak ditutup otomatis
@@ -1546,6 +1707,10 @@ def _kawal(uid, k):
                         k.order(symbol=ps["sym"], side=lawan, orderType="Market", qty=_fmt(size, ps["step"]), reduceOnly=True)
                         selesai.append(link)
                         out.append(f"🤖 <b>AUTO {nm}</b> · {ps['sym']} PANTULAN CRASH ditutup, sudah 7 hari.")
+                        _HASIL.pop(str(uid), None)
+                        t7 = _selesai_pantul(uid, k, ps, nm)
+                        if t7:
+                            out.append(t7)
                     elif ps.get("tp") and not float(p.get("takeProfit") or 0):
                         k.pasang_tp(ps["sym"], _fmt_px(ps["tp"], ps["tick"]), int(p.get("positionIdx") or ps["idx"]))
                 except BybitError as ex:
@@ -1602,12 +1767,15 @@ def _kawal(uid, k):
     return out
 
 
-def _tutup_ledger(uid, sym):
+def _tutup_ledger(uid, sym, harga=None):
     try:
         import qse_saya as SY
         SY.pakai(uid)
         try:
-            SY.tutup([sym])
+            if harga:
+                SY.tutup([sym, f"{harga:.10g}"])
+            if not harga or any(v["sym"] == sym for v in SY._load()["open"].values()):          # harga asli ditolak buku: pakai harga sekarang
+                SY.tutup([sym])
         finally:
             SY.pakai(None)
     except Exception as ex:
@@ -1919,7 +2087,7 @@ def riwayat(uid, n=10):
     if a.get("live") and kunci(uid):
         try:
             for x in Klien(uid).pnl_tutup(n):
-                rows.append(f"• {x.get('symbol')} {'LONG' if x.get('side') == 'Sell' else 'SHORT'} qty {x.get('qty')} · "
+                rows.append(f"• {x.get('symbol')} {_arah_tutup(x)} qty {x.get('qty')} · "
                             f"masuk {x.get('avgEntryPrice')} keluar {x.get('avgExitPrice')} · <b>{float(x.get('closedPnl') or 0):+.2f} USDT</b>")
         except BybitError as ex:
             rows.append(f"Riwayat Bybit gagal dibaca ({ex.kode}).")

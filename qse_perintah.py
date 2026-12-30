@@ -14,7 +14,7 @@ LOCK_BOT = os.path.join(STATE_DIR, ".lock")
 
 
 
-VERSI_QC = "QC 196 (30 Des 2026)"
+VERSI_QC = "QC 197 (31 Des 2026)"
 
 
 def _scan_baris():
@@ -43,6 +43,16 @@ def baris_kesehatan():
                 + "; ".join(f"{k} {c}x ({TG.e(m[:60]) if hasattr(TG, 'e') else m[:60]})" for k, c, m in top))
     except Exception:
         return ""
+
+def _ringkas_sehat():
+    """QC 197: satu potong teks kesehatan robot untuk Status."""
+    try:
+        import config as _C
+        n = _C.ringkas_diam()[0]
+        return " · ✅ tanpa error" if not n else f" · {n} error kecil, buka 🩺 Detail robot"
+    except Exception:
+        return ""
+
 
 def _radar_hidung():
     """QC 108: baris Radar Hidung Abdul (badai makro terdekat dan penciuman leverage) di /berita, /status, /pasar."""
@@ -492,7 +502,7 @@ def balas(cmd, args, dari_main=False):
         return "\n".join(rows)
     if cmd in ("/tidur", "/sl_terbaru", "/slterbaru"):
         teks, _ = SY.kartu_sl(tidur=cmd == "/tidur")
-        return teks or ("😴 <b>QSE v150 | SIAP TIDUR</b>\nTidak ada posisi jalan. Tidak ada yang perlu diatur. Sinyal jam 23:00 dan "
+        return teks or ("😴 <b>QSE v150 | SIAP TIDUR</b>\n" + (SY._robot_lain() or "Tidak ada posisi jalan.") + " Tidak ada yang perlu diatur. Sinyal jam 23:00 dan "
                         "03:00 WIB masih bisa kamu ikuti pagi di laporan 07:05, selama harga masih dekat entry robot.")
     if cmd == "/status":
         try:
@@ -501,6 +511,11 @@ def balas(cmd, args, dari_main=False):
         except Exception:
             s4 = None
         akhir = time.strftime("%d/%m %H:%M", time.gmtime(s4 / 1000 + 7 * 3600)) if s4 else "-"
+        jd_ = "📊 <b>QSE v150 | STATUS</b>" + (f"  ·  👤 {SY.nama_pengguna(SY.uid_aktif())}" if SY.uid_aktif() else "")
+        if args and args[0].upper() in ("ROBOT", "DETAIL"):          # QC 197: rincian teknis dipisah supaya Status mudah dibaca
+            return jd_ + " ROBOT\n" + f"🏷 Versi robot: {VERSI_QC}\nScan 4 jam terakhir: candle tutup {akhir} WIB\n" + _scan_baris() + _radar_hidung()
+        if __import__("qse_auto").pakai_bybit(SY.uid_aktif()):
+            return jd_ + "\n" + SY.status_saya() + f"\n\n⚙️ {VERSI_QC} · scan terakhir {akhir} WIB" + _ringkas_sehat()
         return ("📊 <b>QSE v150 | STATUS</b>" + (f"  ·  👤 {SY.nama_pengguna(SY.uid_aktif())}" if SY.uid_aktif() else "")
                 + "\n" + f"🏷 Versi robot: {VERSI_QC}\n" + f"Scan 4 jam terakhir: candle tutup {akhir} WIB\n" + _scan_baris() + "\n" + SY.status_saya()
                 + _radar_hidung()
@@ -548,7 +563,9 @@ def proses(cmds, dari_main=False):
             else:
                 isi = balas(cmd, args, dari_main)
         except Exception as ex:
-            isi = f"Perintah gagal: {TG.e(str(ex)[:200])}"
+            print("[WARN] perintah", cmd, type(ex).__name__, ex)
+            putus = any(w in type(ex).__name__ + str(ex) for w in ("Connection", "Timeout", "Max retries", "403"))          # QC 197
+            isi = "⚠️ Bybit sedang tidak bisa dihubungi. Coba lagi 1 menit lagi." if putus else f"Perintah gagal: {TG.e(str(ex)[:200])}"
         finally:
             SY.pakai(None)
         if isi:

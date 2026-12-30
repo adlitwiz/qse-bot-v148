@@ -4136,9 +4136,62 @@ def total_floating(op, harga):
         f"{'🟩' if net >= 0 else '🟥'} <b>BERSIH {'PROFIT' if net >= 0 else 'RUGI'} {_rm(net)}</b>"])
 
 
+def _status_bybit(d, bb, harga, uid):
+    """QC 197: Status akun auto LIVE. Posisi dan hasil dari Bybit. Catatan /entry manual tetap memakai kartu rincinya."""
+    import qse_auto as AU
+    a = bb["a"]
+    manual = [it for it in d["open"].values() if not it.get("robot") and str(it.get("id")) not in robot_ids()]
+    ada = {(it["sym"], it["arah"]) for it in manual if it["status"] in ("TERISI", "TP1")}
+    if bb.get("gagal"):          # Bybit tidak bisa dibaca: tampilkan catatan robot terakhir, jangan pernah menulis 0
+        ps = [dict(symbol=p["sym"], side=p["side"], size=p["qty0"], avgPrice=p["entry"], stopLoss=p["sl"], takeProfit=p.get("tp") or 0, markPrice=harga.get(p["sym"]) or 0,
+                   unrealisedPnl=((harga.get(p["sym"]) or p["entry"]) - p["entry"]) * p["qty0"] * (1 if p["side"] == "Buy" else -1)) for p in a.get("posisi", {}).values()]
+    else:
+        ps = bb["ps"]
+    ps = [p for p in ps if (p["symbol"], "LONG" if p["side"] == "Buy" else "SHORT") not in ada]
+    n = len(ps) + len(manual)
+    kepala = [GARIS, f"👤 <b>TRADE KAMU ({n})</b>", "⚠️ Bybit sedang tidak bisa dibaca. Ini catatan terakhir robot, cek angkanya di Bybit." if bb.get("gagal") else
+              f"💰 Saldo {bb['eq']:.2f} USDT, bebas {bb['av']:.2f} USDT"]
+    try:
+        import qse_modal as MD
+        st = MD.status()
+        if st["rem"] and manual:
+            kepala.append(f"⛔ <b>{st['alasan']}</b>")
+    except Exception as ex:
+        print("[WARN] slot status", ex)
+    blok = ["\n".join(kepala)]
+    if not n:
+        blok.append("Tidak ada trade terbuka.")
+    blok += [AU.baris_posisi(p, a) for p in ps]
+    if len(ps) > 1:
+        blok.append(f"💼 Total untung rugi berjalan: <b>{sum(float(p.get('unrealisedPnl') or 0) for p in ps):+.2f} USDT</b>")
+    if manual:
+        pasar = dict(btc1=btc_1j(), berita=berita_depan(3)); peta = _peta_robot()
+        blok += [blok_posisi(i, it, harga.get(it["sym"], 0.0), peta.get(it["sym"]), pasar) for i, it in enumerate(manual, len(ps) + 1)]
+    try:
+        blok.append(f"{GARIS}\n" + AU.teks_hasil_bybit(uid))
+    except Exception as ex:
+        __import__("config").diam("qse_saya.py:hasil_bybit", ex)
+        blok.append(f"{GARIS}\n" + ringkas_rapi("📈 HASIL (catatan robot, Bybit gagal dibaca)", d["closed"]))
+    return "\n\n".join(blok)
+
+
 def status_saya(harga=None):
     d = _load()
     harga = harga if harga is not None else harga_semua()
+    uid = uid_aktif(); bb = None          # QC 197: akun auto LIVE dibaca langsung dari Bybit, jadi semua posisi pasti terlihat
+    try:
+        import qse_auto as AU
+        if AU.pakai_bybit(uid):
+            try:
+                eq, av, ps_ = AU.posisi_bybit(uid)
+                bb = dict(eq=eq, av=av, ps=ps_, a=AU._akun(AU._baca(), uid))
+            except Exception as ex:
+                __import__("config").diam("qse_saya.py:status_bybit", ex)
+                bb = dict(gagal=True, a=AU._akun(AU._baca(), uid))
+    except Exception as ex:
+        __import__("config").diam("qse_saya.py:status_auto", ex)
+    if bb:
+        return _status_bybit(d, bb, harga, uid)
     op = list(d["open"].values())
     n_jalan = sum(1 for it in op if it["status"] in ("TERISI", "TP1"))
     kepala = [GARIS, f"👤 <b>TRADE KAMU ({len(op)})</b>"
@@ -5315,6 +5368,16 @@ def peta_sl():
     return ["🧭 <b>QSE v150 | PETA SL RUTIN</b>\nTiap " + str(SL_RUTIN_MENIT) + " menit, posisi dianalisa ulang. Samakan SL di Bybit dengan angka ini.\n\n" + "\n\n".join(rows)]
 
 
+def _robot_lain():
+    """QC 197: posisi robot di luar buku catatan (SHORT saat BTC crash), '' kalau tidak ada."""
+    try:
+        import qse_auto as AU
+        return AU.tanpa_buku()
+    except Exception as ex:
+        __import__("config").diam("qse_saya.py:robot_lain", ex)
+        return ""
+
+
 def kartu_sl(tidur=False):
     """Kartu SL terbaru semua posisi kamu, dipakai untuk pin SL tiap 4J, /tidur, dan pesan jam 22:00 WIB.
     Uji 2021-2026 jalur trailing (Ichimoku, EMA, RSI, MSB, 16.7 ribu trade, data 1 jam):
@@ -5782,7 +5845,7 @@ def siaga_baris(judul, jalan, harga=None):
         tutup, nama = "SHORT", "CPI"
     tahan = "LONG" if tutup == "SHORT" else "SHORT"
     if not jalan:
-        return [f"👃 <b>HIDUNG ABDUL</b>: {judul} sekitar 1 jam lagi. Tidak ada posisi jalan. Sinyal baru ditahan sampai 1 jam sesudah rilis."]
+        return [f"👃 <b>HIDUNG ABDUL</b>: {judul} sekitar 1 jam lagi. {_robot_lain() or 'Tidak ada posisi jalan.'} Sinyal baru ditahan sampai 1 jam sesudah rilis."]
     rows = [f"👃 <b>HIDUNG ABDUL</b>: {judul} sekitar 1 jam lagi.\nAturan teruji: posisi <b>{tutup}</b> yang untung minimal <b>+{a:g}R</b> "
             f"ditutup sekarang. Posisi {tahan}, untung kecil, dan posisi minus DITAHAN dengan SL tetap (menutup {tahan} atau CL sebelum {nama} "
             f"tidak terbukti). Uji Jul 2022-Okt 2026 lawan tahan semua, latih, uji, 12 bulan, 6 bulan: {UJI_HIDUNG.get(nama, '')}."]

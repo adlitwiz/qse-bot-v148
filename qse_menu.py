@@ -282,10 +282,20 @@ def _posisi_rows(uid, nama=""):
             rows.append([("✏️ Koreksi TP1", f"t:/modify {k} {a} TP1"), ("✏️ Koreksi TP2", f"t:/modify {k} {a} TP2")])          # QC 102
             rows.append([("✏️ Koreksi entry", f"t:/modify {k} {a} ENTRY")])          # QC 104
             rows.append([(f"➕ Tambah / serok {a}", f"t:/tambah {k} {a}"), ("🗑️ Salah catat", f"y:/salah {k} {a}")])          # QC 101
-    if not rows:
+    try:          # QC 197: posisi robot di luar buku catatan (SHORT saat BTC crash) ikut terlihat
+        import qse_auto as AU_
+        luar = [p for p in (AU_._akun(AU_._baca(), str(uid)).get("posisi") or {}).values() if not p.get("ledger")] if uid else []
+    except Exception as ex:
+        __import__("config").diam("qse_menu.py:posisi_robot", ex)
+        luar = []
+    rb_ = [[(f"🤖 {p['sym'].replace('USDT', '')} {p['arah']} · dijaga robot", "c:/auto")] for p in luar[:6]]
+    if not rows and rb_:
+        rows = rb_
+    elif not rows:
         rows.append([("📭 Belum ada posisi. Lihat sinyal", "c:/sinyal4j")])
     else:
         rows.append([("💰 TP semua", "y:/tpall"), ("🛑 Cut semua", "y:/slall")])
+        rows += rb_
     rows.append([("🔄 Segarkan", "m:🎯 Kelola Posisi"), ("📊 Status", "c:/status")])
     return rows
 
@@ -390,6 +400,8 @@ def tombol_untuk(cmd, args, isi, uid=None, nama=""):
     extra = []          # tombol 📋 Salin Setup ditambah otomatis oleh telegram_notify.send per potongan pesan
     if cmd in ("/status", "/milikku", "/punyaku"):
         extra = _posisi_rows(uid, nama)
+        if cmd == "/status":
+            extra.append([("🤖 Auto Entry", "c:/auto"), ("🩺 Detail robot", "c:/status robot")])
     elif cmd in ("/sinyal4j", "/sinyal4", "/sinyal", "/scan", "/rencana"):
         extra = [[("🔄 Pindai ulang", f"c:{cmd}"), ("📝 Catat entry", "m:📝 Entry")], [("🪰 Pilihan lalat", "c:/lalat"), ("📊 Status", "c:/status")]]
     elif cmd in ("/cek", "/cekdetail", "/arah") and k:

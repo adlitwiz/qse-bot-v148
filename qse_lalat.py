@@ -1234,7 +1234,7 @@ def hidung(data=None, now=None):
             + f". Serentak di {len(alt)} altcoin besar ({', '.join(s.replace('USDT', '') for s in alt)}).\n"
             "Uang sedang bergerak sebelum berita ditulis situs. Jangan kejar candle ini.\n"
             + konteks_btc() + "\n\n🔎 <b>Dampak ke posisi kamu</b>\n"
-            + ("\n".join(dampak_posisi(ab)) or "Tidak ada posisi jalan yang tercatat.")
+            + ("\n".join(dampak_posisi(ab)) or __import__("qse_saya")._robot_lain() or "Tidak ada posisi jalan yang tercatat.")
             + "\n\nInfo kilat. Keputusan tutup hanya dari candle 1 jam yang teruji (HIDUNG ABDUL 1 JAM).")
 
 
@@ -1355,4 +1355,4 @@ def hidung_jam(now=None, df=None, harga=None):
             f"Candle 1 jam BTC {gerak:+.2f}%, rentang {x:.1f}x rata 30 jam (batas {HJ_AMBANG:g}x).\n" + konteks_btc() + "\n"
             "📊 Uji 2022-2026 (393 ledakan): posisi yang MELAWAN ledakan dan masih untung lebih baik ditutup "
             "(latih +44R, uji +140R, 12 bulan +67R, 6 bulan +28R). Posisi searah dan posisi minus ditahan.\n\n"
-            + ("\n".join(ps) if ps else "Tidak ada posisi jalan yang tercatat."))
+            + ("\n".join(ps) if ps else __import__("qse_saya")._robot_lain() or "Tidak ada posisi jalan yang tercatat."))

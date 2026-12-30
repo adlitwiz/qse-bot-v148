@@ -432,7 +432,7 @@ def teks_tahap(e, jam, now_ms=None, posisi=None):
                         "Jangan buka posisi baru sampai rilis lewat.")
         rows.append("SL di Bybit tetap melindungi. Robot kirim SIAGA 1 jam sebelum rilis.")
     else:
-        rows.append("Tidak ada posisi jalan." + (" Tunda entry baru sampai rilis lewat." if radar else ""))
+        rows.append((__import__("qse_saya")._robot_lain() or "Tidak ada posisi jalan.") + (" Tunda entry baru sampai rilis lewat." if radar else ""))
     return "\n".join(rows)
 
 

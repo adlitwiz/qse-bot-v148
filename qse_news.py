@@ -335,9 +335,9 @@ def _hasil(sym):
 def _harga(sym):
     try:
         from config import BYBIT_URL
-        t = requests.get(BYBIT_URL + "/v5/market/tickers", params={"category": "linear", "symbol": sym},
-                         timeout=10).json()["result"]["list"][0]
-        return float(t["lastPrice"])
+        t = (requests.get(BYBIT_URL + "/v5/market/tickers", params={"category": "linear", "symbol": sym},
+                          timeout=10).json().get("result") or {}).get("list") or []
+        return float(t[0]["lastPrice"]) if t else None
     except Exception as _ex:
         __import__("config").diam("qse_news.py:338", _ex)
         return None
@@ -347,8 +347,8 @@ def _atr1j(sym, pub, now):
     """ATR 1 jam dan gerak harga (persen) sejak berita terbit. Return (atr, gerak_pct, harga) atau None."""
     try:
         from config import BYBIT_URL
-        rows = requests.get(BYBIT_URL + "/v5/market/kline", timeout=10, params={"category": "linear", "symbol": sym,
-                            "interval": "60", "limit": 40}).json()["result"]["list"]
+        rows = (requests.get(BYBIT_URL + "/v5/market/kline", timeout=10, params={"category": "linear", "symbol": sym,
+                             "interval": "60", "limit": 40}).json().get("result") or {}).get("list") or []
         k = sorted(([int(x[0]), float(x[1]), float(x[2]), float(x[3]), float(x[4])] for x in rows), key=lambda z: z[0])
     except Exception as _ex:
         __import__("config").diam("qse_news.py:349", _ex)
@@ -651,7 +651,7 @@ def _k5(sym, n=30):
     try:
         import config as CF
         r = requests.get(CF.BYBIT_URL + "/v5/market/kline", params=dict(category="linear", symbol=sym, interval="5", limit=n), timeout=8)
-        return sorted((int(x[0]), float(x[1]), float(x[2]), float(x[3]), float(x[4]), float(x[5])) for x in r.json()["result"]["list"])
+        return sorted((int(x[0]), float(x[1]), float(x[2]), float(x[3]), float(x[4]), float(x[5])) for x in ((r.json().get("result") or {}).get("list") or []))          # QC 197: koin di berita bisa tidak ada di Bybit, itu bukan error
     except Exception as _ex:
         __import__("config").diam("qse_news.py:650", _ex)
         return []
