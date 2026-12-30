@@ -2,7 +2,9 @@
 
 Alur: kartu sinyal disiarkan ke Telegram -> kartu() mencatat sinyal di SQLite (cepat, tanpa jaringan) -> thread pekerja di proses
 listener mengerjakan sisanya: tanya admin (mode tanya) atau langsung masuk antrean (mode otomatis) -> antrean posting dengan jeda,
-batas harian, dan backoff -> X. Hasil (TP, SL, batas waktu) dipantau tiap menit dari harga Bybit dan diposting sebagai balasan.
+batas harian, dan backoff -> X. Hasil (TP, SL, batas waktu) dibaca dari candle 1 menit Bybit sejak sinyal terisi, jadi sentuhan sesaat dan
+masa robot mati tidak terlewat (QC 194). Hasil dikabarkan ke Telegram dan diposting sebagai tweet baru di tab Postingan (X_HASIL_BALASAN=1 =
+sebagai balasan tweet sinyalnya, kalau ditolak X otomatis jadi tweet baru).
 Kegagalan X tidak pernah membuat bot Telegram error: semua jaringan X di thread terpisah dan dibungkus try/except.
 
 Mode (tombol menu 🐦 Share X, atau /x): tanya (bawaan), otomatis, mati. Simulasi (bawaan NYALA): tweet hanya dikirim ke Telegram sebagai
@@ -294,9 +296,10 @@ def teks_sinyal(s):
 def teks_hasil(s, status, px):
     L = s["arah"] == "LONG"
     pct = (px / s["entry"] - 1) * 100 * (1 if L else -1) if s["entry"] else 0
+    jam = time.strftime(" (%d/%m %H:%M WIB)", time.gmtime(s["t_hasil"] + 7 * 3600)) if s.get("t_hasil") else ""
     ket = {"TP": f"TP kena di {_fx(px)}", "SL": f"SL kena di {_fx(px)}",
            "WAKTU": f"Ditutup batas waktu {conf()['batas_jam']:g} jam di {_fx(px)}"}[status]
-    return _rakit([f"{s['sym']} {s['arah']} | ID {s['id']}", f"Hasil: {ket} ({pct:+.2f}% dari entry)", DISCLAIMER], [])
+    return _rakit([f"{s['sym']} {s['arah']} | ID {s['id']}", f"Hasil: {ket}{jam}", f"{pct:+.2f}% dari entry", DISCLAIMER], [])
 
 
 # ---------- gambar chart sederhana ----------
@@ -463,6 +466,14 @@ def _db():
                  t_isi REAL, hasil TEXT, px_hasil REAL)""")
     c.execute("""CREATE TABLE IF NOT EXISTS antre(no INTEGER PRIMARY KEY AUTOINCREMENT, sid TEXT, jenis TEXT, due REAL, coba INT DEFAULT 0,
                  status TEXT DEFAULT 'tunggu', alasan TEXT, t_selesai REAL, UNIQUE(sid, jenis))""")
+    ada = {r["name"] for r in c.execute("PRAGMA table_info(sinyal)")}
+    for k in ("t_hasil", "cek_t"):          # QC 194: jam hasil dan batas candle yang sudah diperiksa
+        if k not in ada:
+            try:
+                c.execute(f"ALTER TABLE sinyal ADD COLUMN {k} REAL")
+            except sqlite3.OperationalError as ex:
+                if "duplicate" not in str(ex).lower():
+                    raise
     return c
 
 
@@ -734,8 +745,13 @@ def kerja(now=None):
                 tid = f"SIM-{s['id']}-H"
                 _tg("sendMessage", text=f"🧪 <b>SIMULASI X</b> balasan hasil (tidak diposting)\n<pre>{html.escape(tw)}</pre>", parse_mode="HTML")
             else:
-                rep = s["tweet_id"] if s.get("tweet_id") and not str(s["tweet_id"]).startswith("SIM") else None
-                tid = post_tweet(tw, reply_to=rep)
+                rep = s["tweet_id"] if s.get("tweet_id") and os.environ.get("X_HASIL_BALASAN") == "1" else None
+                try:
+                    tid = post_tweet(tw, reply_to=rep)
+                except XError as ex:
+                    if not rep or ex.kode not in ("IZIN", "DITOLAK"):
+                        raise
+                    tid = post_tweet(tw)          # QC 194: balasan ditolak X, kirim sebagai tweet biasa
         _sql("UPDATE antre SET status='selesai', alasan=?, t_selesai=? WHERE no=?", ("SIM" if sim else f"ok {tid}", now, job["no"]),
              tulis=True)
         if not sim:
@@ -771,39 +787,130 @@ def _gagal(job, s, ex, now):
     return "gagal"
 
 
+def _lilin(sym, mulai, akhir):
+    """Candle 1 menit Bybit [(detik, high, low, close)] urut waktu, maksimal 1000 mulai dari `mulai` (detik)."""
+    import bybit_fetch as B
+    akhir = min(akhir, mulai + 999 * 60)
+    ls = B._get("/v5/market/kline", {"category": "linear", "symbol": sym, "interval": "1", "start": int(mulai * 1000),
+                                     "end": int(akhir * 1000), "limit": 1000}, tries=2).get("list") or []
+    return sorted((int(r[0]) / 1000, float(r[2]), float(r[3]), float(r[4])) for r in ls)
+
+
+def _telusuri(s, now):
+    """QC 194: baca candle 1 menit dari pemeriksaan terakhir. Return (hasil, harga, jam) atau None. Status terisi dan cek_t disimpan.
+    TP dan SL di menit yang sama dihitung SL. Candle yang memuat jam isi dilewati karena memuat harga sebelum entry."""
+    c, L = conf(), s["arah"] == "LONG"
+    t0 = float(s["t_post"] or s["t"])
+    isi = float(s["t_isi"] or t0) if s["status"] == "TERISI" else None
+    cek = float(s.get("cek_t") or ((isi or t0) // 60 + 1) * 60)
+    for _ in range(12):          # 12 x 1000 menit: cukup untuk mengejar robot yang mati beberapa hari
+        if cek > now:
+            break
+        ls = [x for x in _lilin(s["sym"], cek, now) if x[0] >= cek]
+        if not ls:
+            break
+        for t, h, l, cl in ls:
+            if isi is None:
+                if t - t0 > c["limit_jam"] * 3600:
+                    return "TIDAK TERISI", None, t
+                if not (l <= s["entry"] if L else h >= s["entry"]):
+                    continue
+                isi = t
+                _sql("UPDATE sinyal SET status='TERISI', t_isi=? WHERE id=?", (t, s["id"]), tulis=True)
+                if (l <= s["sl"]) if L else (h >= s["sl"]):
+                    return "SL", s["sl"], t
+                continue
+            if t - isi > c["batas_jam"] * 3600:
+                return "WAKTU", cl, t
+            if (l <= s["sl"]) if L else (h >= s["sl"]):
+                return "SL", s["sl"], t
+            if (h >= s["tp"]) if L else (l <= s["tp"]):
+                return "TP", s["tp"], t
+        baru = ls[-1][0]          # candle terakhir masih berjalan, dibaca ulang di putaran berikutnya
+        _sql("UPDATE sinyal SET cek_t=? WHERE id=?", (baru, s["id"]), tulis=True)
+        if baru + 60 > now or baru <= cek:
+            break
+        cek = baru
+    return None
+
+
+def _dari_harga(s, px, now):
+    """Cadangan saat candle tidak bisa dibaca: harga terakhir saja."""
+    c, L = conf(), s["arah"] == "LONG"
+    if s["status"] == "MENUNGGU":
+        if (L and px <= s["entry"]) or (not L and px >= s["entry"]):
+            _sql("UPDATE sinyal SET status='TERISI', t_isi=? WHERE id=?", (now, s["id"]), tulis=True)
+        elif now - float(s["t_post"] or now) > c["limit_jam"] * 3600:
+            return "TIDAK TERISI", None, now
+        return None
+    if px >= s["tp"] if L else px <= s["tp"]:
+        return "TP", s["tp"], now
+    if px <= s["sl"] if L else px >= s["sl"]:
+        return "SL", s["sl"], now
+    return ("WAKTU", px, now) if now - float(s["t_isi"] or now) > c["batas_jam"] * 3600 else None
+
+
+def _ulang_gagal():
+    """QC 194: sekali saja, hasil lama yang dulu gagal diposting (misalnya balasan ditolak X) masuk antrean lagi."""
+    if setelan().get("qc194_ulang"):
+        return
+    ubah_setelan(qc194_ulang=1)
+    _sql("UPDATE antre SET status='tunggu', coba=0, due=?, alasan=NULL WHERE jenis='hasil' AND status='gagal'", (time.time(),), tulis=True)
+
+
 def tik(tickers=None, now=None):
     """Dipanggil tiap menit oleh listener: nyalakan pekerja dan pantau hasil sinyal yang sudah dishare."""
     if not hidup():
         return []
     _mulai()
+    _ulang_gagal()
     now = now or time.time()
-    rows = _sql("SELECT * FROM sinyal WHERE status IN ('MENUNGGU','TERISI') AND tweet_id IS NOT NULL")
-    if not rows:
-        return []
-    if tickers is None:
-        import bybit_fetch as B
-        tickers = B.get_tickers()
-    c = conf()
     out = []
-    for s in rows:
-        px = (tickers.get(s["sym"]) or {}).get("last")
-        if not px:
-            continue
-        L = s["arah"] == "LONG"
-        if s["status"] == "MENUNGGU":
-            if (L and px <= s["entry"]) or (not L and px >= s["entry"]):
-                _sql("UPDATE sinyal SET status='TERISI', t_isi=? WHERE id=?", (now, s["id"]), tulis=True)
-            elif now - float(s["t_post"] or now) > c["limit_jam"] * 3600:
-                _sql("UPDATE sinyal SET status='BATAL', hasil='TIDAK TERISI' WHERE id=?", (s["id"],), tulis=True)
-            continue
-        hasil = ("TP" if (px >= s["tp"] if L else px <= s["tp"]) else "SL" if (px <= s["sl"] if L else px >= s["sl"])
-                 else "WAKTU" if now - float(s["t_isi"] or now) > c["batas_jam"] * 3600 else None)
-        if hasil:
-            pxh = s["tp"] if hasil == "TP" else s["sl"] if hasil == "SL" else px
-            _sql("UPDATE sinyal SET status='SELESAI', hasil=?, px_hasil=? WHERE id=?", (hasil, pxh, s["id"]), tulis=True)
+    for s in _sql("SELECT * FROM sinyal WHERE status IN ('MENUNGGU','TERISI') AND tweet_id IS NOT NULL"):
+        try:          # satu koin yang error tidak menghentikan koin lain
+            if tickers is not None:
+                px = (tickers.get(s["sym"]) or {}).get("last")
+                r = _dari_harga(s, px, now) if px else None
+            else:
+                try:
+                    r = _telusuri(s, now)
+                except Exception as ex:
+                    __import__("config").diam("qse_x.py:candle", ex)
+                    continue          # dicoba lagi menit berikutnya, tidak ada yang hilang karena candle dibaca mundur
+            if not r:
+                continue
+            hasil, pxh, t = r
+            if hasil == "TIDAK TERISI":
+                _sql("UPDATE sinyal SET status='BATAL', hasil=? WHERE id=?", (hasil, s["id"]), tulis=True)
+                _kabar(f"⌛ {html.escape(s['sym'])} {s['arah']} (ID {html.escape(s['id'])}): limit tidak terisi, tidak ada hasil.")
+                continue
+            _sql("UPDATE sinyal SET status='SELESAI', hasil=?, px_hasil=?, t_hasil=? WHERE id=?", (hasil, pxh, t, s["id"]), tulis=True)
             _antre(s["id"], "hasil")
             out.append((s["id"], hasil))
+            s.update(t_hasil=t)
+            st = setelan()
+            ke = "pratinjau simulasi" if st["simulasi"] else "Share X sedang PAUSE, tweet menunggu" if st.get("pause") else "tweet hasil masuk antrean X"
+            _kabar({"TP": "✅", "SL": "❌"}.get(hasil, "⏱") + f" <b>HASIL</b>\n<pre>{html.escape(teks_hasil(s, hasil, pxh))}</pre>\n{ke}.")
+        except Exception as ex:
+            __import__("config").diam("qse_x.py:tik", ex)
     return out
+
+
+def rekap():
+    """/x hasil: catatan jujur semua sinyal yang sudah dishare (TP, SL, waktu, masih jalan)."""
+    rs = _sql("SELECT s.*, a.status st_x, a.alasan al_x FROM sinyal s LEFT JOIN antre a ON a.sid=s.id AND a.jenis='hasil' "
+              "WHERE s.tweet_id IS NOT NULL AND s.tweet_id NOT LIKE 'SIM%' ORDER BY s.t DESC")
+    if not rs:
+        return "🐦 <b>HASIL SINYAL DI X</b>\nBelum ada sinyal yang diposting."
+    n = lambda h: sum(r["hasil"] == h for r in rs)
+    jalan = sum(r["status"] in ("MENUNGGU", "TERISI") for r in rs)
+    rows = ["🐦 <b>HASIL SINYAL DI X</b>", f"TP {n('TP')} · SL {n('SL')} · batas waktu {n('WAKTU')} · masih jalan {jalan}"]
+    ikon = {"TP": "✅", "SL": "❌", "WAKTU": "⏱"}
+    for r in rs[:15]:
+        x = {"selesai": "sudah di X", "tunggu": "antre", "gagal": "GAGAL ke X: " + html.escape((r["al_x"] or "")[:60])}.get(r["st_x"], "")
+        ket = f"{r['hasil']} {_fx(r['px_hasil'])}" if r["status"] == "SELESAI" else r["hasil"] or ("limit belum terisi" if r["status"] == "MENUNGGU" else "masih jalan")
+        rows.append(f"{ikon.get(r['hasil'], '•')} {html.escape(r['id'])} {r['arah']}: {ket}" + (f" ({x})" if x else ""))
+    return "\n".join(rows)
 
 
 # ---------- perintah /x ----------
@@ -825,14 +932,14 @@ def status():
             + (f" · scope gambar {'✅' if 'media.write' in (e.get('X_SCOPE') or '') else '❓ belum terlihat media.write'}" if e.get("X_SCOPE") else "")]
     if gagal:
         rows.append(f"Gagal terakhir: {html.escape(gagal['sid'])} {html.escape((gagal['alasan'] or '')[:80])}")
-    rows.append("Hasil TP atau SL dishare otomatis sebagai balasan tweet sinyalnya.")
+    rows.append("Hasil TP atau SL dikabarkan ke Telegram dan diposting otomatis ke X. Rekap: /x hasil")
     return "\n".join(rows)
 
 
 def perintah(uid, args):
     a = [x.lower() for x in (args or [])]
     sub = a[0] if a else ""
-    if sub and sub not in ("antre",) and not _admin(uid):
+    if sub and sub not in ("antre", "hasil") and not _admin(uid):
         return "Pengaturan Share X hanya untuk admin.\n\n" + status()
     if sub in ("tanya", "otomatis", "mati"):
         ubah_setelan(mode=sub)
@@ -852,6 +959,8 @@ def perintah(uid, args):
             return f"✅ Terhubung ke X sebagai @{html.escape(u or '?')}. Scope: {html.escape(sc or 'tidak tercatat')}\n\n" + status()
         except XError as ex:
             return f"❌ Gagal terhubung: {html.escape(ex.kode)} {html.escape(ex.pesan[:150])}\n\n" + status()
+    elif sub == "hasil":
+        return rekap()
     elif sub == "antre":
         rs = _sql("SELECT a.sid, a.jenis, a.status, a.alasan, s.hasil FROM antre a LEFT JOIN sinyal s ON s.id=a.sid "
                   "ORDER BY a.no DESC LIMIT 10")

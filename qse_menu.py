@@ -395,26 +395,32 @@ def tombol_untuk(cmd, args, isi, uid=None, nama=""):
     elif cmd in ("/cek", "/cekdetail", "/arah") and k:
         extra = [[("🔄 Segarkan", f"c:/cek {k}"), ("🧐 Detail", f"c:/cekdetail {k}")], [("🧭 Arah", f"c:/arah {k}"), ("📡 Sinyal 4J", "c:/sinyal4j")]]
     elif cmd in ("/auto", "/otomatis"):          # QC 158b: semua pengaturan auto entry lewat tombol, tanpa ketik
-        extra = [[("▶️ Nyalakan", "c:/auto on"), ("⏸ Pause", "c:/auto pause"), ("⏹ Stop", "c:/auto stop")],
-                 [("🛡 Low risk", "c:/auto risiko aman"), ("⚖️ Medium", "c:/auto risiko sedang"), ("🔥 High risk", "c:/auto risiko agresif")],
-                 [("🏎 Imortal Lambo (paling stabil)", "c:/auto risiko imortal"), ("🚐 Alphard (2 posisi besar)", "c:/auto risiko alphard")],
-                 [("🚐 Alphard + Low (sering trade)", "c:/auto risiko alphardlow")],
-                 [("🧠 Alphard + Low IQ (tahun buruk lebih aman)", "c:/auto risiko alphardiq")],
-                 [("🚀 Alphard MAX (sampai saldo habis)", "c:/auto risiko alphardmax")],
-                 [("🚀🧠 Alphard MAX IQ (MAX + rem IQ)", "c:/auto risiko alphardmaxiq")],
-                 [("🛡🚀 MAX AMAN (tahun buruk tetap naik)", "c:/auto risiko maxaman")],
-                 [("🚀💎 MAX PRO (tanpa batas posisi, tambah saat untung)", "c:/auto risiko maxpro")],
-                 [("⚙️ Lev 5x", "c:/auto lev 5"), ("⚙️ Lev 10x", "c:/auto lev 10"), ("⚙️ Lev 20x", "c:/auto lev 20")],
-                 [("🧪 Simulasi", "c:/auto coba"), ("🟢 Live (uang asli)", "c:/auto live")],
-                 [("✅ Ya, konfirmasi", "c:/auto ya"), ("📜 Riwayat", "c:/auto riwayat 10"), ("🔄 Segarkan", "c:/auto")],
-                 [("🔍 Kenapa belum entry", "c:/auto kenapa")],
-                 [("🗓 LONG Minggu: tahan", "c:/auto minggu tahan"), ("🗓 LONG Minggu: ambil", "c:/auto minggu ambil")],
-                 [("🪂 SHORT crash: nyala", "c:/auto pantul nyala"), ("🪂 SHORT crash: mati", "c:/auto pantul mati")]]
+        sub_ = (args[0] if args else "").upper()
+        try:          # QC 195: tombol Ya hanya muncul kalau ada yang menunggu konfirmasi
+            import qse_auto as AU_
+            kf_ = (AU_._akun(AU_._baca(), str(uid)).get("konfirm") or {}) if uid else {}
+            tunggu_ = uid is None or time.time() - float(kf_.get("t", 0)) <= 30
+        except Exception:
+            tunggu_ = True
+        ya_ = [[("✅ Ya, konfirmasi", "c:/auto ya")]] if tunggu_ else []
+        if sub_ in ("ATUR", "PENGATURAN", "DETAIL", "LEV", "MINGGU", "PANTUL", "VONIS", "COBA", "LIVE"):
+            extra = ya_ + [[("🧪 Simulasi", "c:/auto coba"), ("🟢 Live (uang asli)", "c:/auto live")],
+                           [("🪂 SHORT crash: nyala", "c:/auto pantul nyala"), ("🪂 SHORT crash: mati", "c:/auto pantul mati")],
+                           [("🔻 Vonis baru: nyala", "c:/auto vonis nyala"), ("🔻 Vonis baru: mati", "c:/auto vonis mati")],
+                           [("🗓 LONG Minggu: tahan", "c:/auto minggu tahan"), ("🗓 LONG Minggu: ambil", "c:/auto minggu ambil")],
+                           [("⚙️ Lev 5x", "c:/auto lev 5"), ("⚙️ Lev 10x", "c:/auto lev 10"), ("⚙️ Lev 20x", "c:/auto lev 20")],
+                           [("⬅️ Kembali", "c:/auto")]]
+        else:
+            extra = ya_ + [[("🔄 Segarkan", "c:/auto"), ("🔍 Kenapa belum entry", "c:/auto kenapa")],
+                           [("🛡 Pro Aman", "c:/auto risiko proaman"), ("⚖️ Pro Sedang", "c:/auto risiko prosedang"), ("🚀 Max Pro", "c:/auto risiko maxpro")],
+                           [("▶️ Nyalakan", "c:/auto on"), ("⏸ Pause", "c:/auto pause"), ("⏹ Stop", "c:/auto stop")],
+                           [("📜 Riwayat", "c:/auto riwayat 10"), ("⚙️ Pengaturan", "c:/auto atur")]]
     elif cmd in ("/x", "/sharex"):          # QC 179 Share X lewat tombol
         extra = [[("❓ Tanya dulu", "c:/x tanya"), ("⚡ Otomatis", "c:/x otomatis"), ("⏹ Mati", "c:/x mati")],
                  [("🧪 Simulasi", "c:/x simulasi"), ("🟢 Live (posting asli)", "y:/x live")],
                  [("⏸ Pause darurat", "c:/x pause"), ("▶️ Lanjut", "c:/x lanjut")],
-                 [("🔌 Cek koneksi", "c:/x cek"), ("📜 Antrean", "c:/x antre"), ("🔄 Segarkan", "c:/x")]]
+                 [("🔌 Cek koneksi", "c:/x cek"), ("📜 Antrean", "c:/x antre"), ("🔄 Segarkan", "c:/x")],
+                 [("🎯 Hasil TP dan SL", "c:/x hasil")]]
     elif cmd == "/modal":
         extra = _modal_rows()
     elif cmd in ("/berita", "/kabar", "/viral", "/news"):

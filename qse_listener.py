@@ -73,12 +73,12 @@ def _scan_abdul(arah, sumber):
         print("[WARN] scan abdul", ex)
 
 
-def _auto(teks):
+def _auto(teks, kartu4j=False):
     """QC 158: kartu LAPIS yang baru disiarkan diteruskan ke entry otomatis Bybit (hanya akun yang /auto on)."""
     try:
         import qse_auto as AU
         if AU.pengguna_auto():
-            AU.sinyal(teks, time.time())
+            AU.sinyal(teks, time.time(), kartu4j=kartu4j)
     except Exception as ex:
         __import__("config").diam("qse_listener.py:auto", ex)
 
@@ -102,7 +102,7 @@ def _auto_tahan(kumpul):
             try:
                 rk = BM.kartu_ringkas(m, pr, nama)
                 if rk and not QE_.koin_liar(rk):
-                    _auto(QE_.olah(rk, m))
+                    _auto(QE_.olah(rk, m), kartu4j=True)
             except Exception as ex:
                 __import__("config").diam("qse_listener.py:auto_tahan1", ex)
     except Exception as ex:
@@ -386,7 +386,7 @@ def _tugas_berkala():
                             TG.send([cr])
                     except Exception as ex:
                         print("[WARN] cara pasang", ex)
-                    _auto(rk)          # QC 158 entry otomatis (kunci unik per koin dan candle, tidak dobel)
+                    _auto(rk, kartu4j=True)          # QC 158 entry otomatis (kunci unik per koin dan candle, tidak dobel)
                     _x(rk)
                     continue
                 try:
